@@ -221,7 +221,7 @@ func TestMCPConsentRefused(t *testing.T) {
 	ts := newMCPServer(t)
 	clientID := ts.register(t)
 
-	// "Ablehnen": back to the client with access_denied, no code.
+	// "Deny": back to the client with access_denied, no code.
 	form := ts.mcpAuthorize(t, clientID, "pad:read", "admin", "adminpass")
 	form.Set("decision", "deny")
 	back := ts.decide(t, form)
@@ -234,7 +234,7 @@ func TestMCPConsentRefused(t *testing.T) {
 	form.Set("decision", "allow")
 	resp := ts.post(t, loginPath, form, "", "")
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Contains(t, body(t, resp), "mindestens ein Recht")
+	assert.Contains(t, body(t, resp), "Choose at least one right.")
 
 	// A wrong consent token is refused.
 	form = ts.mcpAuthorize(t, clientID, "pad:read", "admin", "adminpass")

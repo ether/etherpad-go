@@ -269,11 +269,11 @@ func (a *Authenticator) renderConsent(rw http.ResponseWriter, req *http.Request,
 	params := url.Values{"authRequestID": {ar.ID}, "consent_token": {token}}
 	rw.Header().Set("Content-Type", constants.ContentTypeHTML)
 	rw.Header().Set("Cache-Control", "no-store")
-	// The page must not be framed: a click on "Erlauben" is the consent.
+	// The page must not be framed: a click on "Allow" is the consent.
 	rw.Header().Set("X-Frame-Options", "DENY")
 	rw.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	scopes := a.consentScopes(ar.ConsentFor, ar.Scopes, checked)
-	if err := login.Consent(c.name, host, person, scopes, pads, params, errorMessage).Render(req.Context(), rw); err != nil {
+	if err := login.Consent(a.texts(req), a.title(), c.name, host, person, scopes, pads, params, errorMessage).Render(req.Context(), rw); err != nil {
 		http.Error(rw, "rendering the consent page failed", http.StatusInternalServerError)
 	}
 }
@@ -303,12 +303,12 @@ func (a *Authenticator) consent(rw http.ResponseWriter, req *http.Request, ar *a
 		a.renderConsent(rw, req, ar, c, token, scopes, &msg, pads)
 	}
 	if len(scopes) == 0 {
-		fail("Wähle mindestens ein Recht.")
+		fail(a.texts(req).Get("login.consent.noScope"))
 		return
 	}
 	if pads != "" {
 		if err := accounts.ValidatePattern(pads); err != nil {
-			fail("Das Pad-Muster ist ungültig.")
+			fail(a.texts(req).Get("login.consent.badPattern"))
 			return
 		}
 	}

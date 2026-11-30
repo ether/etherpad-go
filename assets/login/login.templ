@@ -4,23 +4,45 @@ import settings "github.com/ether/etherpad-go/lib/settings"
 import "net/url"
 
 
-templ Login(client settings.SSOClient, scopes []string, authParams url.Values, resetPKCE bool, errorMessage *string) {
-    <html lang="de">
+// siteName is what the login page calls the service: the client's display
+// name, else the instance title, else "Etherpad".
+func siteName(client settings.SSOClient, title string) string {
+	if client.DisplayName != "" {
+		return client.DisplayName
+	}
+	if title != "" {
+		return title
+	}
+	return "Etherpad"
+}
+
+templ strong(s string) {
+    <strong>{s}</strong>
+}
+
+templ appName(s string) {
+    <span class="consent-app">{s}</span>
+}
+
+templ Login(t T, client settings.SSOClient, title string, scopes []string, authParams url.Values, resetPKCE bool, errorMessage *string) {
+    <html lang={t.Lang} dir={t.Dir}>
     <head>
-        <title>Login Etherpad</title>
+        <meta charset="utf-8"/>
+        <meta name="viewport" content="width=device-width, initial-scale=1"/>
+        <title>{t.Get("login.pageTitle", siteName(client, title))}</title>
         <link rel="stylesheet" href="/css/login/index.css">
         <script type="module" src="/css/login/index.js"></script>
     </head>
     <body if resetPKCE { data-reset-pkce="true" }>
         <div class="login-background login-page">
             <div class="login-box login-form">
-                <h1 class="login-title">Login zu {client.DisplayName}</h1>
+                <h1 class="login-title">{t.Get("login.heading", siteName(client, title))}</h1>
                 <form class="login-inner-box" method="post">
-                    <label for="username">Username</label>
-                    <input id="username" required class="login-textinput input-control" placeholder="Username" type="text" name="username" />
-                    <label for="password">Password</label>
-                    <input id="password" required class="login-textinput input-control" placeholder="Password" type="password" name="password" />
-                    <input class="login-button" type="submit" value="Login"/>
+                    <label for="username">{t.Get("login.username")}</label>
+                    <input id="username" required autocomplete="username" class="login-textinput input-control" placeholder={t.Get("login.username")} type="text" name="username" />
+                    <label for="password">{t.Get("login.password")}</label>
+                    <input id="password" required autocomplete="current-password" class="login-textinput input-control" placeholder={t.Get("login.password")} type="password" name="password" />
+                    <input class="login-button" type="submit" value={t.Get("login.submit")}/>
                     <ul hidden="hidden">
                     for _, scope := range scopes {
                         <li><input name="scopes" type="hidden" value={scope}></li>
@@ -43,23 +65,25 @@ templ Login(client settings.SSOClient, scopes []string, authParams url.Values, r
     </html>
 }
 
-templ ChangePassword(client settings.SSOClient, username string, authParams url.Values, errorMessage *string) {
-    <html lang="de">
+templ ChangePassword(t T, client settings.SSOClient, title string, username string, authParams url.Values, errorMessage *string) {
+    <html lang={t.Lang} dir={t.Dir}>
     <head>
-        <title>Login Etherpad</title>
+        <meta charset="utf-8"/>
+        <meta name="viewport" content="width=device-width, initial-scale=1"/>
+        <title>{t.Get("login.pageTitle", siteName(client, title))}</title>
         <link rel="stylesheet" href="/css/login/index.css">
     </head>
     <body>
         <div class="login-background login-page">
             <div class="login-box login-form">
-                <h1 class="login-title">Neues Passwort für {username}</h1>
+                <h1 class="login-title">{t.Get("login.changePassword.heading", username)}</h1>
                 <form class="login-inner-box" method="post">
-                    <p>Bitte wähle vor der ersten Anmeldung bei {client.DisplayName} ein neues Passwort.</p>
-                    <label for="new_password">Neues Passwort</label>
+                    <p>{t.Get("login.changePassword.intro", siteName(client, title))}</p>
+                    <label for="new_password">{t.Get("login.changePassword.new")}</label>
                     <input id="new_password" required minlength="8" autocomplete="new-password" class="login-textinput input-control" type="password" name="new_password" />
-                    <label for="new_password_repeat">Neues Passwort wiederholen</label>
+                    <label for="new_password_repeat">{t.Get("login.changePassword.repeat")}</label>
                     <input id="new_password_repeat" required minlength="8" autocomplete="new-password" class="login-textinput input-control" type="password" name="new_password_repeat" />
-                    <input class="login-button" type="submit" value="Passwort setzen und anmelden"/>
+                    <input class="login-button" type="submit" value={t.Get("login.changePassword.submit")}/>
                     <ul hidden="hidden">
                     for key, values := range authParams {
                         for _, value := range values {
@@ -88,10 +112,12 @@ type ConsentScope struct {
 // Consent asks a person whether an MCP client (an AI client such as a
 // claude.ai connector) may act for them, with which rights and on which
 // pads.
-templ Consent(clientName, redirectHost, person string, scopes []ConsentScope, pads string, authParams url.Values, errorMessage *string) {
-    <html lang="de">
+templ Consent(t T, title, clientName, redirectHost, person string, scopes []ConsentScope, pads string, authParams url.Values, errorMessage *string) {
+    <html lang={t.Lang} dir={t.Dir}>
     <head>
-        <title>Zugriff erlauben – Etherpad</title>
+        <meta charset="utf-8"/>
+        <meta name="viewport" content="width=device-width, initial-scale=1"/>
+        <title>{t.Get("login.consent.pageTitle", siteName(settings.SSOClient{}, title))}</title>
         <link rel="stylesheet" href="/css/login/index.css">
         <style>
             .consent-app { font-weight: 600; }
@@ -107,24 +133,20 @@ templ Consent(clientName, redirectHost, person string, scopes []ConsentScope, pa
     <body>
         <div class="login-background login-page">
             <div class="login-box login-form">
-                <h1 class="login-title">Zugriff erlauben?</h1>
+                <h1 class="login-title">{t.Get("login.consent.heading")}</h1>
                 <form class="login-inner-box" method="post">
                     <p>
-                        <span class="consent-app">
-                            if clientName != "" {
-                                {clientName}
-                            } else {
-                                Eine Anwendung
-                            }
-                        </span>
-                        möchte als <strong>{person}</strong> auf Etherpad zugreifen.
+                        if clientName != "" {
+                            @t.Rich("login.consent.wants", appName(clientName), strong(person))
+                        } else {
+                            @t.Rich("login.consent.wants", appName(t.Get("login.consent.unknownApp")), strong(person))
+                        }
                     </p>
                     <p class="consent-note">
-                        Sie hat sich selbst angemeldet; ihr Name ist nicht geprüft. Nach der Zustimmung geht es zurück zu <strong>{redirectHost}</strong>.
-                        Sie darf nie mehr als du selbst, und du kannst den Zugriff jederzeit unter „Meine Tokens“ beenden.
+                        @t.Rich("login.consent.note", strong(redirectHost))
                     </p>
                     <fieldset class="consent-scopes">
-                        <legend>Erlauben:</legend>
+                        <legend>{t.Get("login.consent.allow")}</legend>
                         for _, s := range scopes {
                             <label>
                                 <input type="checkbox" name="scope" value={s.Name} checked?={s.Checked}/>
@@ -132,11 +154,11 @@ templ Consent(clientName, redirectHost, person string, scopes []ConsentScope, pa
                             </label>
                         }
                     </fieldset>
-                    <label for="pads">Nur diese Pads (leer: alle, die du nutzen darfst)</label>
-                    <input id="pads" class="login-textinput input-control" type="text" name="pads" value={pads} placeholder="z. B. notizen-*" autocomplete="off"/>
+                    <label for="pads">{t.Get("login.consent.pads")}</label>
+                    <input id="pads" class="login-textinput input-control" type="text" name="pads" value={pads} placeholder={t.Get("login.consent.padsExample")} autocomplete="off"/>
                     <div class="consent-actions">
-                        <button class="login-button consent-deny" type="submit" name="decision" value="deny">Ablehnen</button>
-                        <button class="login-button" type="submit" name="decision" value="allow">Erlauben</button>
+                        <button class="login-button consent-deny" type="submit" name="decision" value="deny">{t.Get("login.consent.deny")}</button>
+                        <button class="login-button" type="submit" name="decision" value="allow">{t.Get("login.consent.accept")}</button>
                     </div>
                     <ul hidden="hidden">
                     for key, values := range authParams {
