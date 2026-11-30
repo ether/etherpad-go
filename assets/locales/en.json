@@ -341,5 +341,9 @@
   "login.consent.deny": "Deny",
   "login.consent.accept": "Allow",
   "login.consent.noScope": "Choose at least one right.",
-  "login.consent.badPattern": "The pad pattern is invalid."
+  "login.consent.badPattern": "The pad pattern is invalid.",
+  "login.consent.scope.pad.read": "Read pads and sheets, export them, see their history",
+  "login.consent.scope.pad.write": "Edit pads and sheets, import, restore versions",
+  "login.consent.scope.pad.create": "Create pads",
+  "login.consent.scope.chat.write": "Write in the pad chat"
 }

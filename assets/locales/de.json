@@ -313,5 +313,9 @@
 	"login.consent.deny": "Ablehnen",
 	"login.consent.accept": "Erlauben",
 	"login.consent.noScope": "Wähle mindestens ein Recht.",
-	"login.consent.badPattern": "Das Pad-Muster ist ungültig."
+	"login.consent.badPattern": "Das Pad-Muster ist ungültig.",
+	"login.consent.scope.pad.read": "Pads und Tabellen lesen, exportieren und ihren Verlauf ansehen",
+	"login.consent.scope.pad.write": "Pads und Tabellen bearbeiten, importieren und Versionen wiederherstellen",
+	"login.consent.scope.pad.create": "Pads anlegen",
+	"login.consent.scope.chat.write": "Im Pad-Chat schreiben"
 }

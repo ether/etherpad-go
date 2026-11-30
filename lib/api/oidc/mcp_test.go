@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ether/etherpad-go/assets/login"
 	"github.com/ether/etherpad-go/lib/accounts"
 	"github.com/ether/etherpad-go/lib/db"
 	"github.com/stretchr/testify/assert"
@@ -419,4 +420,22 @@ func TestMCPAppsNeedTokensOwnAndAreAudited(t *testing.T) {
 	}
 	assert.True(t, actions["app.connect"])
 	assert.True(t, actions["app.disconnect"])
+}
+
+// The rights on the consent page are described in the page's language; a
+// right without a translation keeps the registry's text.
+func TestConsentScopesAreTranslated(t *testing.T) {
+	ts := newMCPServer(t)
+	admin, err := ts.auth.Accounts().AccountByUsername("admin")
+	require.NoError(t, err)
+	de := login.NewT("de", "ltr", map[string]map[string]string{
+		"de": {login.ScopeKey(accounts.ScopePadRead): "Pads lesen"},
+	})
+	desc := map[string]string{}
+	for _, s := range ts.auth.consentScopes(de, admin.ID, nil, nil) {
+		desc[s.Name] = s.Description
+	}
+	assert.Equal(t, "Pads lesen", desc[accounts.ScopePadRead])
+	// Not in the German locale: English built-in text.
+	assert.Equal(t, "Create pads", desc[accounts.ScopePadCreate])
 }
