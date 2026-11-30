@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ether/etherpad-go/assets/login"
 	"github.com/ether/etherpad-go/lib/accounts"
 	"github.com/ether/etherpad-go/lib/db"
 	"github.com/stretchr/testify/assert"
@@ -221,7 +222,7 @@ func TestMCPConsentRefused(t *testing.T) {
 	ts := newMCPServer(t)
 	clientID := ts.register(t)
 
-	// "Ablehnen": back to the client with access_denied, no code.
+	// "Deny": back to the client with access_denied, no code.
 	form := ts.mcpAuthorize(t, clientID, "pad:read", "admin", "adminpass")
 	form.Set("decision", "deny")
 	back := ts.decide(t, form)
@@ -234,7 +235,7 @@ func TestMCPConsentRefused(t *testing.T) {
 	form.Set("decision", "allow")
 	resp := ts.post(t, loginPath, form, "", "")
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Contains(t, body(t, resp), "mindestens ein Recht")
+	assert.Contains(t, body(t, resp), "Choose at least one right.")
 
 	// A wrong consent token is refused.
 	form = ts.mcpAuthorize(t, clientID, "pad:read", "admin", "adminpass")
@@ -419,4 +420,22 @@ func TestMCPAppsNeedTokensOwnAndAreAudited(t *testing.T) {
 	}
 	assert.True(t, actions["app.connect"])
 	assert.True(t, actions["app.disconnect"])
+}
+
+// The rights on the consent page are described in the page's language; a
+// right without a translation keeps the registry's text.
+func TestConsentScopesAreTranslated(t *testing.T) {
+	ts := newMCPServer(t)
+	admin, err := ts.auth.Accounts().AccountByUsername("admin")
+	require.NoError(t, err)
+	de := login.NewT("de", "ltr", map[string]map[string]string{
+		"de": {login.ScopeKey(accounts.ScopePadRead): "Pads lesen"},
+	})
+	desc := map[string]string{}
+	for _, s := range ts.auth.consentScopes(de, admin.ID, nil, nil) {
+		desc[s.Name] = s.Description
+	}
+	assert.Equal(t, "Pads lesen", desc[accounts.ScopePadRead])
+	// Not in the German locale: English built-in text.
+	assert.Equal(t, "Create pads", desc[accounts.ScopePadCreate])
 }

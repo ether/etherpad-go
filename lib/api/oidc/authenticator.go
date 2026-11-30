@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -281,9 +282,10 @@ func (a *Authenticator) LoginHandler(rw http.ResponseWriter, req *http.Request) 
 	account, err := a.storage.login(username, req.PostForm.Get("password"))
 	if err != nil {
 		time.Sleep(500 * time.Millisecond)
-		msg := "Username or password invalid"
+		t := a.texts(req)
+		msg := t.Get("login.error.invalid")
 		if errors.Is(err, accounts.ErrLocked) {
-			msg = "Too many failed logins. Please try again in 15 minutes."
+			msg = t.Get("login.error.locked")
 		}
 		a.renderLogin(rw, req, ar, true, &msg)
 		return
@@ -319,22 +321,23 @@ func (a *Authenticator) changePassword(rw http.ResponseWriter, req *http.Request
 	}
 	newPassword := req.PostForm.Get("new_password")
 	if newPassword != req.PostForm.Get("new_password_repeat") {
-		msg := "The passwords do not match"
+		msg := a.texts(req).Get("login.changePassword.mismatch")
 		a.renderChangePassword(rw, req, ar, account.Username, token, &msg)
 		return
 	}
 	// Compared with the hash directly: not a login attempt, so it never
 	// counts as a failed one.
 	if a.storage.accounts.PasswordMatches(account, newPassword) {
-		msg := "Choose a password different from the current one"
+		msg := a.texts(req).Get("login.changePassword.same")
 		a.renderChangePassword(rw, req, ar, account.Username, token, &msg)
 		return
 	}
 	self := accounts.Actor{ID: account.ID}
 	if err := a.storage.accounts.SetPassword(self, account.ID, newPassword, false); err != nil {
-		msg := "The password could not be changed"
+		t := a.texts(req)
+		msg := t.Get("login.changePassword.failed")
 		if errors.Is(err, accounts.ErrPasswordTooShort) {
-			msg = fmt.Sprintf("The password needs at least %d characters", accounts.MinPasswordLength)
+			msg = t.Get("login.changePassword.tooShort", strconv.Itoa(accounts.MinPasswordLength))
 		}
 		a.renderChangePassword(rw, req, ar, account.Username, token, &msg)
 		return
@@ -349,7 +352,7 @@ func (a *Authenticator) renderChangePassword(rw http.ResponseWriter, req *http.R
 	}
 	params := url.Values{"authRequestID": {ar.ID}, "change_token": {token}}
 	rw.Header().Set("Content-Type", constants.ContentTypeHTML)
-	if err := login.ChangePassword(client, username, params, errorMessage).Render(req.Context(), rw); err != nil {
+	if err := login.ChangePassword(a.texts(req), client, a.title(), username, params, errorMessage).Render(req.Context(), rw); err != nil {
 		http.Error(rw, "rendering the login page failed", http.StatusInternalServerError)
 	}
 }
@@ -361,7 +364,7 @@ func (a *Authenticator) renderLogin(rw http.ResponseWriter, req *http.Request, a
 	}
 	params := url.Values{"authRequestID": {ar.ID}}
 	rw.Header().Set("Content-Type", constants.ContentTypeHTML)
-	if err := login.Login(client, ar.Scopes, params, resetPKCE, errorMessage).Render(req.Context(), rw); err != nil {
+	if err := login.Login(a.texts(req), client, a.title(), ar.Scopes, params, resetPKCE, errorMessage).Render(req.Context(), rw); err != nil {
 		http.Error(rw, "rendering the login page failed", http.StatusInternalServerError)
 	}
 }

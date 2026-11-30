@@ -224,7 +224,10 @@ func consentAllowed(ar *authRequest, token string) bool {
 // consentScopes are the scopes the page offers: the MCP scopes the person
 // has somewhere, of those the client asked for (all, if it asked for none
 // of them); all checked unless the person's choice is given.
-func (a *Authenticator) consentScopes(accountID string, requested []string, checked []string) []login.ConsentScope {
+// consentScopes are the rights the consent page offers. t translates their
+// descriptions; a right without a translation (e.g. a plugin's) keeps the
+// registry's.
+func (a *Authenticator) consentScopes(t login.T, accountID string, requested []string, checked []string) []login.ConsentScope {
 	g, err := a.storage.accounts.GrantsFor(accountID)
 	if err != nil {
 		return nil
@@ -248,7 +251,11 @@ func (a *Authenticator) consentScopes(accountID string, requested []string, chec
 		if checked != nil {
 			on = slices.Contains(checked, s)
 		}
-		out = append(out, login.ConsentScope{Name: s, Description: desc[s], Checked: on})
+		d := desc[s]
+		if key := login.ScopeKey(s); t.Has(key) {
+			d = t.Get(key)
+		}
+		out = append(out, login.ConsentScope{Name: s, Description: d, Checked: on})
 	}
 	return out
 }
@@ -269,11 +276,11 @@ func (a *Authenticator) renderConsent(rw http.ResponseWriter, req *http.Request,
 	params := url.Values{"authRequestID": {ar.ID}, "consent_token": {token}}
 	rw.Header().Set("Content-Type", constants.ContentTypeHTML)
 	rw.Header().Set("Cache-Control", "no-store")
-	// The page must not be framed: a click on "Erlauben" is the consent.
+	// The page must not be framed: a click on "Allow" is the consent.
 	rw.Header().Set("X-Frame-Options", "DENY")
 	rw.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
-	scopes := a.consentScopes(ar.ConsentFor, ar.Scopes, checked)
-	if err := login.Consent(c.name, host, person, scopes, pads, params, errorMessage).Render(req.Context(), rw); err != nil {
+	scopes := a.consentScopes(a.texts(req), ar.ConsentFor, ar.Scopes, checked)
+	if err := login.Consent(a.texts(req), a.title(), c.name, host, person, scopes, pads, params, errorMessage).Render(req.Context(), rw); err != nil {
 		http.Error(rw, "rendering the consent page failed", http.StatusInternalServerError)
 	}
 }
@@ -291,7 +298,7 @@ func (a *Authenticator) consent(rw http.ResponseWriter, req *http.Request, ar *a
 		op.AuthRequestError(rw, req, ar, oidc.ErrAccessDenied().WithDescription("the person did not allow the access"), a.provider)
 		return
 	}
-	offered := a.consentScopes(ar.ConsentFor, ar.Scopes, nil)
+	offered := a.consentScopes(a.texts(req), ar.ConsentFor, ar.Scopes, nil)
 	var scopes []string
 	for _, s := range req.PostForm["scope"] {
 		if slices.ContainsFunc(offered, func(o login.ConsentScope) bool { return o.Name == s }) && !slices.Contains(scopes, s) {
@@ -303,12 +310,12 @@ func (a *Authenticator) consent(rw http.ResponseWriter, req *http.Request, ar *a
 		a.renderConsent(rw, req, ar, c, token, scopes, &msg, pads)
 	}
 	if len(scopes) == 0 {
-		fail("Wähle mindestens ein Recht.")
+		fail(a.texts(req).Get("login.consent.noScope"))
 		return
 	}
 	if pads != "" {
 		if err := accounts.ValidatePattern(pads); err != nil {
-			fail("Das Pad-Muster ist ungültig.")
+			fail(a.texts(req).Get("login.consent.badPattern"))
 			return
 		}
 	}
