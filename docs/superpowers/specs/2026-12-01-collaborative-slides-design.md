@@ -121,11 +121,11 @@ Eine Folie (`slides/01-s1.md`): YAML-Frontmatter mit den Elementen (ohne Text), 
 id: s1
 layout: title
 elements:
-  - {id: s1-title, type: text, x: 192, y: 324, w: 1536, h: 216, fontSize: 80, align: center, role: title}
+  - {id: title, type: text, x: 192, y: 324, w: 1536, h: 216, fontSize: 80, align: center, role: title}
   - {id: logo, type: image, x: 1700, y: 40, w: 160, h: 90, asset: 3a7bd3e2…c1.png, alt: Logo}
 ---
 
-<!-- s1-title -->
+<!-- title -->
 # Quartalsbericht **Q3**
 
 <!-- notes -->
