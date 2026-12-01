@@ -155,27 +155,16 @@ func TestTextMustFit(t *testing.T) {
 	// Attributes must be in the pool.
 	_, err = doc.Submit(Op{Type: OpText, Slide: "s1", Element: "title", Changeset: "Z:1>1*5+1$x"})
 	assert.Error(t, err)
-	// Pool attributes are fine.
+	// Attributes come with the op, in the sender's numbering.
 	d := doc.Deck()
-	bold := d.Pool.PutAttrib(apool.Attribute{Key: "bold", Value: "true"}, nil)
-	attrs := "*" + strings.ToLower(changesetNum(bold))
-	cs, err := changeset.MakeSplice("\n", 0, 0, "B", &attrs, &d.Pool)
+	attrs := "*5"
+	cs, err := changeset.MakeSplice("\n", 0, 0, "B", &attrs, nil)
 	require.NoError(t, err)
-	submit(t, doc, Op{Type: OpText, Slide: "s1", Element: "title", Changeset: cs})
+	submit(t, doc, Op{Type: OpText, Slide: "s1", Element: "title", Changeset: cs, Pool: PoolEntries{5: {"bold", "true"}}})
 	assert.Equal(t, "B\n", d.Slides[0].Elements[0].Text.Text)
-}
-
-func changesetNum(n int) string {
-	const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
-	if n == 0 {
-		return "0"
-	}
-	s := ""
-	for n > 0 {
-		s = string(digits[n%36]) + s
-		n /= 36
-	}
-	return s
+	logged := doc.Log()[doc.Head()-1]
+	assert.Equal(t, PoolEntries{0: {"bold", "true"}}, logged.Pool, "stored in the deck's numbering")
+	assert.True(t, strings.HasPrefix(d.Slides[0].Elements[0].Text.Attribs, "*0"))
 }
 
 func TestValidation(t *testing.T) {
@@ -203,8 +192,10 @@ func TestValidation(t *testing.T) {
 func TestSnapshotRoundTrip(t *testing.T) {
 	doc := NewDocument(NewDeck())
 	d := doc.Deck()
-	d.Pool.PutAttrib(apool.Attribute{Key: "bold", Value: "true"}, nil)
-	submit(t, doc, Op{Type: OpText, Slide: "s1", Element: "title", Changeset: splice(t, "\n", 0, 0, "Hi", d)})
+	attrs := "*0"
+	cs, err := changeset.MakeSplice("\n", 0, 0, "Hi", &attrs, nil)
+	require.NoError(t, err)
+	submit(t, doc, Op{Type: OpText, Slide: "s1", Element: "title", Changeset: cs, Pool: PoolEntries{0: {"bold", "true"}}})
 	submit(t, doc, Op{Type: OpSetDeck, Deck: &DeckPatch{Title: ptr("T")}})
 	b, err := json.Marshal(d)
 	require.NoError(t, err)
@@ -289,4 +280,58 @@ func TestLongSlideIdsMakeValidSlides(t *testing.T) {
 		require.NoError(t, s.Validate(), l)
 		require.NoError(t, Op{Type: OpAddSlide, Slide: id, SlideData: s}.Validate(), l)
 	}
+}
+
+func TestPoolTravelsWithTheOps(t *testing.T) {
+	doc := NewDocument(NewDeck())
+	// Two senders with their own numbering.
+	a := "*1"
+	csA, err := changeset.MakeSplice("\n", 0, 0, "A", &a, nil)
+	require.NoError(t, err)
+	submit(t, doc, Op{Type: OpText, Slide: "s1", Element: "title", Changeset: csA,
+		Pool: PoolEntries{1: {"italic", "true"}}})
+	b := "*0*1"
+	csB, err := changeset.MakeSplice("\n", 0, 0, "B", &b, nil)
+	require.NoError(t, err)
+	submit(t, doc, Op{Type: OpText, Slide: "s1", Element: "subtitle", Changeset: csB,
+		Pool: PoolEntries{0: {"author", "a.x"}, 1: {"italic", "true"}}})
+	// A new box with formatted text.
+	box := textBox("box")
+	box.Text = &apool.AText{Text: "C\n", Attribs: "*7+1|1+1"}
+	submit(t, doc, Op{Type: OpAddElement, Slide: "s1", Element: "box", ElementData: box,
+		Pool: PoolEntries{7: {"bold", "true"}}})
+	require.Equal(t, 3, doc.Deck().Pool.NextNum)
+
+	// Replaying the stored log rebuilds the same pool and texts.
+	again := replay(t, doc.Log())
+	assert.Equal(t, deckJSONOf(t, doc.Deck()), deckJSONOf(t, again))
+	require.NoError(t, again.Pool.Check())
+
+	// So does submitting the stored ops again (an instance catching up).
+	doc2 := NewDocument(NewDeck())
+	for _, op := range doc.Log() {
+		op.BaseRev = doc2.Head()
+		submit(t, doc2, op)
+	}
+	assert.Equal(t, deckJSONOf(t, doc.Deck()), deckJSONOf(t, doc2.Deck()))
+}
+
+func TestPoolIsCheckedAndRestored(t *testing.T) {
+	doc := NewDocument(NewDeck())
+	attrs := "*0"
+	cs, err := changeset.MakeSplice("\n", 0, 0, "x", &attrs, nil)
+	require.NoError(t, err)
+	// Not an editor attribute.
+	_, err = doc.Submit(Op{Type: OpText, Slide: "s1", Element: "title", Changeset: cs, Pool: PoolEntries{0: {"onclick", "x"}}})
+	assert.Error(t, err)
+	// Missing from the op's pool.
+	_, err = doc.Submit(Op{Type: OpText, Slide: "s1", Element: "title", Changeset: cs})
+	assert.Error(t, err)
+	// A failing op leaves no attribute behind.
+	bad, err := changeset.MakeSplice("abc\n", 0, 0, "x", &attrs, nil)
+	require.NoError(t, err)
+	_, err = doc.Submit(Op{Type: OpText, Slide: "s1", Element: "title", Changeset: bad, Pool: PoolEntries{0: {"bold", "true"}}})
+	assert.Error(t, err)
+	assert.Equal(t, 0, doc.Deck().Pool.NextNum)
+	assert.Empty(t, doc.Deck().Pool.NumToAttrib)
 }

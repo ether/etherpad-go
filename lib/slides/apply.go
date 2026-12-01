@@ -15,6 +15,9 @@ func (d *Deck) Apply(op Op) error {
 	if err := op.Validate(); err != nil {
 		return err
 	}
+	if err := d.ensurePool(op.Pool); err != nil {
+		return err
+	}
 	if op.Noop {
 		return nil
 	}

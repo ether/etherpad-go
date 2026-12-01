@@ -35,7 +35,7 @@ func (doc *Document) Submit(op Op) (int, error) {
 // revision is not applied again. duplicate reports that; rev is then the
 // revision of the logged op.
 func (doc *Document) SubmitOnce(op Op) (rev int, duplicate bool, err error) {
-	if err := op.Validate(); err != nil {
+	if err = op.Validate(); err != nil {
 		return 0, false, err
 	}
 	head := len(doc.log)
@@ -49,13 +49,24 @@ func (doc *Document) SubmitOnce(op Op) (rev int, duplicate bool, err error) {
 			}
 		}
 	}
+	// The pool changes before the op is applied (rebasing text needs its
+	// attributes in it); if the op fails, the pool goes back.
+	pool := doc.deck.Pool.Clone()
+	fail := func(err error) (int, bool, error) {
+		doc.deck.Pool = pool
+		return 0, false, err
+	}
+	op, err = doc.deck.Intern(op)
+	if err != nil {
+		return fail(err)
+	}
 	for _, applied := range doc.log[op.BaseRev:] {
 		op = doc.deck.Transform(op, applied)
 	}
 	op.BaseRev = head
 	op = doc.deck.Normalize(op)
 	if err := doc.deck.Apply(op); err != nil {
-		return 0, false, err
+		return fail(err)
 	}
 	doc.log = append(doc.log, op)
 	return len(doc.log), false, nil
@@ -105,6 +116,8 @@ func (d *Deck) Normalize(op Op) Op {
 }
 
 // noopOp keeps an op's identity (type, target, cid) but drops its payload.
+// The pool entries stay: they are in the deck's pool now, and replaying the
+// log must add them too.
 func noopOp(op Op) Op {
-	return Op{Type: op.Type, BaseRev: op.BaseRev, Cid: op.Cid, Slide: op.Slide, Element: op.Element, Noop: true}
+	return Op{Type: op.Type, BaseRev: op.BaseRev, Cid: op.Cid, Slide: op.Slide, Element: op.Element, Pool: op.Pool, Noop: true}
 }

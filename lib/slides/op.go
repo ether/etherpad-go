@@ -46,9 +46,13 @@ type Op struct {
 	SlideProps  *SlidePatch   `json:"slideProps,omitempty"`
 	Props       *ElementPatch `json:"props,omitempty"`
 
-	// Changeset in the deck's pool (the server moves the client's attributes
-	// into it before Submit).
+	// Changeset on the target text.
 	Changeset string `json:"changeset,omitempty"`
+	// Pool: the text attributes the op uses (Changeset, texts of SlideData
+	// or ElementData), by number. Senders use their own numbering; Submit
+	// moves the op into the deck's (Intern), and the stored op carries the
+	// deck numbers, so replaying the log rebuilds the pool.
+	Pool PoolEntries `json:"pool,omitempty"`
 
 	// Noop: the op lost its target to an earlier op (e.g. text of a deleted
 	// element). It stays in the log so revisions keep counting.

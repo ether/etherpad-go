@@ -75,7 +75,7 @@ Alle Werte werden geprüft: IDs `[A-Za-z0-9_-]{1,64}`, Farben nur `#rgb`/`#rgba`
 
 **Korrektheit**: Ein randomisierter Konvergenztest lässt mehrere Clients auf veralteten Ständen tippen, Elemente anlegen/löschen/verschieben; jedes getippte Zeichen in einem noch existierenden Feld muss überleben, und das Abspielen des Logs auf einem leeren Deck muss exakt den Server-Stand ergeben.
 
-**Attribute**: Clients schicken Changesets mit ihrem eigenen Pool; der Server verschiebt sie wie beim Pad in den Deck-Pool (`MoveOpsToNewPool`), prüft das Autor-Attribut gegen die Session und lässt nur bekannte Attribut-Schlüssel zu. `Apply` lehnt Changesets mit Attributnummern außerhalb des Pools ab.
+**Attribute**: Jede Op mit Text (`text`, `addSlide`, `addElement`) trägt die benutzten Attribute als `pool` mit, beim Absender in dessen Nummerierung. `Submit` verschiebt sie in den Deck-Pool (`Intern`, nur Attribute des Editors sind erlaubt) und speichert die Op mit den Deck-Nummern. Damit baut das Abspielen des Logs den Pool exakt nach — auch auf einer anderen Instanz —, und scheitert eine Op, wird der Pool zurückgesetzt. Der WebSocket-Handler prüft zusätzlich das Autor-Attribut eingefügten Texts gegen die Session.
 
 ---
 
