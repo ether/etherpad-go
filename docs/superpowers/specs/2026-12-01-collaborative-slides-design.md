@@ -33,7 +33,7 @@ Mehrere Personen bearbeiten gleichzeitig eine Präsentation im Browser. Die Prä
 
 - **`DocumentType = "slides"`** am Pad: Rechte, Gruppen, Readonly-IDs, Autoren, Chat, Benutzerliste, Listing, Löschen kommen unverändert aus der Pad-Infrastruktur.
 - Route **`/d/:pad`** (Deck), Export `/d/:pad/export.pptx`, Format `/d/:pad/export.zip` bzw. die API für `slides pull/push`.
-- Eigene Tabellen `slides` (Snapshot + Head) und `slides_op` (Op-Log, write-once pro Revision) in allen Backends (Memory, SQLite, Postgres, MySQL) sowie `slides_asset` (Bilder, inhaltsadressiert per SHA-256).
+- Gespeichert wird wie bei Tabellen: Snapshot in `doc_snapshot`, Op-Log (write-once pro Revision) in `doc_op`, beides über die Pad-ID. Die Tabellen hießen früher `sheet`/`sheet_op` und wurden umbenannt, weil sie jedes Op-Log-Dokument halten (ein Pad hat genau einen Dokumenttyp). Bilder kommen in eine eigene Tabelle `slides_asset` (inhaltsadressiert per SHA-256).
 - Manager wie `lib/sheetdoc`: das gespeicherte Op-Log ist die Wahrheit, Caches werden vor jeder Nutzung auf den gespeicherten Stand gebracht; ist eine Revision schon vergeben, war eine andere Instanz schneller → rebase und erneut speichern. Damit läuft Slides im Cluster ohne Zusatzarbeit, und es gehen keine Änderungen verloren.
 
 ---
