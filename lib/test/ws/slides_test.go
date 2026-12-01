@@ -2,9 +2,11 @@ package ws
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/ether/etherpad-go/lib/apool"
 	"github.com/ether/etherpad-go/lib/changeset"
 	"github.com/ether/etherpad-go/lib/models/ws"
 	"github.com/ether/etherpad-go/lib/pad"
@@ -104,8 +106,8 @@ func joinSlides(t *testing.T, ds testutils.TestDataStore, h *libws.PadMessageHan
 	h.SessionStore.InitSessionForTest(sessionID)
 	data := ws.ClientReadyData{Component: "slides", Type: "CLIENT_READY", PadID: padID, Token: "t.slides" + sessionID}
 	if clientRev != nil {
-		yes := true
-		data.Reconnect, data.ClientRev = &yes, clientRev
+		yes, epoch := true, 0
+		data.Reconnect, data.ClientRev, data.DeckEpoch = &yes, clientRev, &epoch
 	}
 	h.HandleMessage(ws.ClientReady{Event: "message", Data: data}, client, ds.Settings, ds.Logger)
 	return client, slidesFrames(client)
@@ -228,11 +230,28 @@ func testSlidesReconnect(t *testing.T, ds testutils.TestDataStore) {
 	assert.Equal(t, []slidesFrame{{Type: "ACCEPT_SLIDES_OP", Rev: 1, Cid: "c:1"}}, got)
 	assert.Equal(t, "x\n", titleOf(t, h, padID))
 
-	// Ahead of the server (deck replaced): starts over.
+	// Ahead of the server: starts over.
 	rev9 := 9
 	_, frames = joinSlides(t, ds, h, ds.Hub, padID, "rd3", &rev9)
 	assert.Equal(t, "SLIDES_VARS", frames[0].Type)
+
+	// Without the deck's epoch (or with another one) the client can not
+	// prove it holds this deck: it starts over too.
+	for i, epoch := range []*int{nil, ptrInt(7)} {
+		client := createTestClient(ds.Hub, fmt.Sprintf("rdepoch%d", i), padID, libws.NewActualMockWebSocketconn())
+		client.Send = make(chan []byte, 1024)
+		t.Cleanup(func() { removeClient(ds.Hub, client) })
+		h.SessionStore.InitSessionForTest(client.SessionId)
+		yes, rev := true, 1
+		h.HandleMessage(ws.ClientReady{Event: "message", Data: ws.ClientReadyData{Component: "slides", Type: "CLIENT_READY",
+			PadID: padID, Token: "t." + client.SessionId, Reconnect: &yes, ClientRev: &rev, DeckEpoch: epoch}}, client, ds.Settings, ds.Logger)
+		raw := drainClientMessages(client)
+		require.NotEmpty(t, raw)
+		assert.Contains(t, raw[0], `"SLIDES_VARS"`, raw)
+	}
 }
+
+func ptrInt(v int) *int { return &v }
 
 func testSlidesRefusals(t *testing.T, ds testutils.TestDataStore) {
 	h := ds.PadMessageHandler
@@ -246,8 +265,15 @@ func testSlidesRefusals(t *testing.T, ds testutils.TestDataStore) {
 		assert.Equal(t, "REJECT_SLIDES_OP", got[0].Type, "%+v", op)
 		assert.Equal(t, op.Cid, got[0].Cid)
 	}
-	// Typed in someone else's name.
+	// Typed in someone else's name ...
 	refused(typeInTitle(t, "r:1", "\n", 0, "x", 0, slides.PoolEntries{0: {"author", "a.someoneElse"}}, "*0"))
+	// ... or a new box with text in someone else's name ...
+	box := &slides.Element{Id: "box", Type: slides.TypeText, W: 10, H: 10, Text: &apool.AText{Text: "x\n", Attribs: "*0+1|1+1"}}
+	refused(slides.Op{Type: slides.OpAddElement, Cid: "r:1b", Slide: "s1", Element: "box", ElementData: box,
+		Pool: slides.PoolEntries{0: {"author", "a.someoneElse"}}})
+	// ... or existing text re-attributed to someone else.
+	refused(slides.Op{Type: slides.OpText, Cid: "r:1c", Slide: "s1", Element: "title", Changeset: "Z:1>0*0=1$",
+		Pool: slides.PoolEntries{0: {"author", "a.someoneElse"}}})
 	// Does not fit the text.
 	refused(typeInTitle(t, "r:2", "abc\n", 0, "x", 0, nil, ""))
 	// Not an editor attribute.
@@ -266,7 +292,15 @@ func testSlidesRefusals(t *testing.T, ds testutils.TestDataStore) {
 	// A text pad's id is never opened as a deck.
 	_, err := ds.PadManager.GetPad("textPadNotDeck", nil, nil)
 	require.NoError(t, err)
-	_, frames := joinSlides(t, ds, h, ds.Hub, "textPadNotDeck", "rf2", nil)
+	textClient, frames := joinSlides(t, ds, h, ds.Hub, "textPadNotDeck", "rf2", nil)
 	require.NotEmpty(t, frames)
 	assert.Equal(t, "SLIDES_WRONG_TYPE", frames[0].Type)
+	// Slides ops from that session are ignored: no deck state appears
+	// under the text pad's id.
+	h.EnqueueSlidesOp(textClient, slidesOpMsg(t, typeInTitle(t, "r:6", "\n", 0, "x", 0, nil, "")))
+	time.Sleep(100 * time.Millisecond)
+	exists, err := ds.DS.DoesSheetExist("textPadNotDeck")
+	require.NoError(t, err)
+	assert.False(t, *exists)
+	assert.Empty(t, slidesFrames(textClient))
 }

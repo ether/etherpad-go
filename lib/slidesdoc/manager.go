@@ -29,7 +29,9 @@ type entry struct {
 //
 // Several instances may share the database. The stored ops are the
 // authoritative history; a cached deck is a copy brought up to the stored
-// state before every use. An op counts once it is stored: if its revision is
+// state before every use. A deck is only ever changed by ops (an import
+// too), never replaced, so the op log is never cut while another instance
+// writes to it. An op counts once it is stored: if its revision is
 // taken, another instance was first, and the op is rebased onto the newer
 // state and stored again.
 type Manager struct {
@@ -255,21 +257,6 @@ func (m *Manager) saveSnapshot(padId string, e *entry) {
 	if b, err := json.Marshal(e.doc.Deck()); err == nil {
 		_ = m.store.SaveSheet(padId, e.doc.Head(), string(b))
 	}
-}
-
-// SetDeck replaces the deck (a future import that cannot be expressed as
-// ops), restarting at revision 0 in a new epoch, by which other instances
-// notice that their copy is outdated.
-func (m *Manager) SetDeck(padId string, deck *slides.Deck) error {
-	b, err := json.Marshal(deck)
-	if err != nil {
-		return err
-	}
-	e := m.entry(padId)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.doc = nil
-	return m.store.ResetSheet(padId, string(b))
 }
 
 // Snapshot returns a copy of the current deck and its head (the state a

@@ -32,11 +32,13 @@ func (p *PadMessageHandler) SlidesManager() *slidesdoc.Manager {
 	return p.slidesManager
 }
 
-// BroadcastSlidesReload tells every client of a deck to fetch it again
-// (after the deck was replaced). The caller holds the pad's write lock.
-func (p *PadMessageHandler) BroadcastSlidesReload(padId string) {
-	p.flushSlides(padId, "", nil, 0)
-	p.publish(cluster.Event{Kind: cluster.KindRevision, Pad: padId})
+// slidesSession reports whether the client joined padId as a deck
+// (HandleSlidesClientReady). Slides messages from any other session - a text
+// pad's, a sheet's - are ignored, so they can never create or change deck
+// state under that pad's id.
+func (p *PadMessageHandler) slidesSession(client *Client, padId string) bool {
+	v, ok := p.slidesSessions.Load(client.SessionId)
+	return ok && v.(string) == padId
 }
 
 func (p *PadMessageHandler) sendCollab(client Client, data any) {
@@ -124,7 +126,7 @@ func (p *PadMessageHandler) EnqueueSlidesOp(client *Client, msg ws.SlidesOpIncom
 
 func (p *PadMessageHandler) handleSlidesOp(client *Client, msg ws.SlidesOpIncoming) {
 	session := p.SessionStore.getSession(client.SessionId)
-	if session == nil || session.PadId == "" {
+	if session == nil || session.PadId == "" || !p.slidesSession(client, session.PadId) {
 		return
 	}
 	if session.ReadOnly {
@@ -146,7 +148,7 @@ func (p *PadMessageHandler) handleSlidesOp(client *Client, msg ws.SlidesOpIncomi
 		reject(err) // no retry can help
 		return
 	}
-	if err := checkInsertedAuthor(op, session.Author); err != nil {
+	if err := checkAuthors(op, session.Author); err != nil {
 		reject(err)
 		return
 	}
@@ -174,33 +176,59 @@ func (p *PadMessageHandler) handleSlidesOp(client *Client, msg ws.SlidesOpIncomi
 
 var attribNumRe = regexp.MustCompile(`\*([0-9a-z]+)`)
 
-// checkInsertedAuthor refuses text typed in someone else's name: every
-// inserted run of a text op that names an author must name the sender, as in
-// pads.
-func checkInsertedAuthor(op slides.Op, author string) error {
-	if op.Type != slides.OpText || op.Noop {
+// checkAuthors refuses text attributed to someone else, as pads do: every
+// author attribute an op writes - on inserted or re-attributed runs of a
+// changeset, in the texts of a new slide or element - must name the sender
+// or nobody ("", clearing authorship).
+func checkAuthors(op slides.Op, author string) error {
+	if op.Noop {
 		return nil
 	}
-	unpacked, err := changeset.Unpack(op.Changeset)
-	if err != nil {
-		return fmt.Errorf("changeset: %w", err)
-	}
-	ops, err := changeset.DeserializeOps(unpacked.Ops)
-	if err != nil {
-		return fmt.Errorf("changeset: %w", err)
-	}
-	for _, o := range *ops {
-		if o.OpCode != "+" {
-			continue
-		}
-		for _, m := range attribNumRe.FindAllStringSubmatch(o.Attribs, -1) {
+	check := func(attribs string) error {
+		for _, m := range attribNumRe.FindAllStringSubmatch(attribs, -1) {
 			n, err := utils.ParseNum(m[1])
 			if err != nil {
-				return fmt.Errorf("changeset: attribute %q invalid", m[1])
+				return fmt.Errorf("attribute %q invalid", m[1])
 			}
-			if pair, ok := op.Pool[n]; ok && len(pair) == 2 && pair[0] == "author" && pair[1] != author {
-				return fmt.Errorf("text typed as another author")
+			if pair, ok := op.Pool[n]; ok && len(pair) == 2 && pair[0] == "author" && pair[1] != author && pair[1] != "" {
+				return fmt.Errorf("text attributed to another author")
 			}
+		}
+		return nil
+	}
+	switch op.Type {
+	case slides.OpText:
+		unpacked, err := changeset.Unpack(op.Changeset)
+		if err != nil {
+			return fmt.Errorf("changeset: %w", err)
+		}
+		ops, err := changeset.DeserializeOps(unpacked.Ops)
+		if err != nil {
+			return fmt.Errorf("changeset: %w", err)
+		}
+		for _, o := range *ops {
+			if o.OpCode == "+" || o.OpCode == "=" {
+				if err := check(o.Attribs); err != nil {
+					return err
+				}
+			}
+		}
+	case slides.OpAddSlide:
+		if op.SlideData != nil {
+			if err := check(op.SlideData.Notes.Attribs); err != nil {
+				return err
+			}
+			for _, e := range op.SlideData.Elements {
+				if e != nil && e.Text != nil {
+					if err := check(e.Text.Attribs); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	case slides.OpAddElement:
+		if op.ElementData != nil && op.ElementData.Text != nil {
+			return check(op.ElementData.Text.Attribs)
 		}
 	}
 	return nil
@@ -233,7 +261,7 @@ func (p *PadMessageHandler) newSlidesOpMessage(op slides.Op, rev int, author str
 // never shows as editing.
 func (p *PadMessageHandler) HandleSlidesPresence(client *Client, msg ws.SlidesPresenceIncoming) {
 	session := p.SessionStore.getSession(client.SessionId)
-	if session == nil || session.PadId == "" {
+	if session == nil || session.PadId == "" || !p.slidesSession(client, session.PadId) {
 		return
 	}
 	in := msg.Data.Data
@@ -280,16 +308,19 @@ func (p *PadMessageHandler) HandleSlidesClientReady(ready ws.ClientReady, client
 		p.sendCollab(*client, map[string]any{"type": "SLIDES_WRONG_TYPE", "documentType": pd.DocumentType})
 		return
 	}
+	p.slidesSessions.Store(client.SessionId, session.PadId)
 	p.flushSlides(session.PadId, client.SessionId, nil, 0)
 
-	clientRev := -1
-	if ready.Data.Reconnect != nil && *ready.Data.Reconnect && ready.Data.ClientRev != nil {
-		clientRev = *ready.Data.ClientRev
-	}
-	_, head, err := p.slidesManager.State(session.PadId)
+	epoch, head, err := p.slidesManager.State(session.PadId)
 	if err != nil {
 		p.Logger.Warn("deck state unavailable: ", err)
 		return
+	}
+	// Missed ops are replayed only onto the deck the client holds: same
+	// epoch, a revision the server has.
+	clientRev := -1
+	if d := ready.Data; d.Reconnect != nil && *d.Reconnect && d.ClientRev != nil && d.DeckEpoch != nil && *d.DeckEpoch == epoch {
+		clientRev = *d.ClientRev
 	}
 	if clientRev < 0 || clientRev > head {
 		p.sendSlidesVars(client, session)
@@ -315,6 +346,10 @@ func (p *PadMessageHandler) sendSlidesVars(client *Client, session *ws.Session) 
 		p.Logger.Warn("deck snapshot failed: ", err)
 		return
 	}
+	epoch, _, err := p.slidesManager.State(session.PadId)
+	if err != nil {
+		return
+	}
 	deckBytes, err := json.Marshal(deck)
 	if err != nil {
 		return
@@ -324,7 +359,7 @@ func (p *PadMessageHandler) sendSlidesVars(client *Client, session *ws.Session) 
 		color = a.ColorId
 	}
 	encoded, err := json.Marshal([]any{"message", ws.SlidesVars{Type: "SLIDES_VARS", Data: ws.SlidesVarsData{
-		Deck: deckBytes, Head: head, UserId: session.Author, UserColor: color, ReadOnly: session.ReadOnly}}})
+		Deck: deckBytes, Head: head, Epoch: epoch, UserId: session.Author, UserColor: color, ReadOnly: session.ReadOnly}}})
 	if err != nil {
 		return
 	}

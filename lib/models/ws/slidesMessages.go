@@ -30,11 +30,14 @@ type SlidesVars struct {
 }
 
 type SlidesVarsData struct {
-	Deck      json.RawMessage `json:"deck"` // a slides.Deck
-	Head      int             `json:"head"`
-	UserId    string          `json:"userId"`
-	UserColor string          `json:"userColor"`
-	ReadOnly  bool            `json:"readonly"`
+	Deck json.RawMessage `json:"deck"` // a slides.Deck
+	Head int             `json:"head"`
+	// Epoch counts how often the deck was replaced; a reconnecting client
+	// sends it back (ClientReadyData.DeckEpoch).
+	Epoch     int    `json:"epoch"`
+	UserId    string `json:"userId"`
+	UserColor string `json:"userColor"`
+	ReadOnly  bool   `json:"readonly"`
 }
 
 // SlidesOpResult acknowledges (ACCEPT_SLIDES_OP, NewRev) or refuses

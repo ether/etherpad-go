@@ -102,8 +102,10 @@ type PadMessageHandler struct {
 	// slidesManager orders and stores the decks (document type "slides").
 	slidesManager *slidesdoc.Manager
 	slides        slidesState
-	retention     *pad.Retention
-	cluster       *clusterState
+	// slidesSessions: session id -> the deck it joined.
+	slidesSessions sync.Map
+	retention      *pad.Retention
+	cluster        *clusterState
 	// deletionTokens are the pads' deletion tokens.
 	deletionTokens *pad.DeletionTokens
 }
@@ -1442,6 +1444,7 @@ func (p *PadMessageHandler) correctMarkersInPad(atext apool.AText, apool apool.A
 
 func (p *PadMessageHandler) HandleDisconnectOfPadClient(client *Client, settings *settings.Settings, logger *zap.SugaredLogger) {
 	p.sheetOps.Delete(client.SessionId)
+	p.slidesSessions.Delete(client.SessionId)
 	var thisSession = p.SessionStore.getSession(client.SessionId)
 	if thisSession == nil || thisSession.PadId == "" {
 		p.SessionStore.removeSession(client.SessionId)

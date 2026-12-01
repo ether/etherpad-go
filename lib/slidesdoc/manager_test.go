@@ -136,20 +136,3 @@ func TestCatchUpAndOpsSince(t *testing.T) {
 	assert.Len(t, ops, 2)
 	assert.Equal(t, "210\n", titleText(t, b, "p"))
 }
-
-func TestSetDeckStartsANewEpoch(t *testing.T) {
-	store := db.NewMemoryDataStore()
-	a, b := NewManager(store), NewManager(store)
-	_, _, _, err := a.SubmitOnce("p", typeOp(t, "\n", 0, "old", 0), nil, 1)
-	require.NoError(t, err)
-	assert.Equal(t, "old\n", titleText(t, b, "p"))
-
-	d := slides.NewDeck()
-	d.Title = "imported"
-	require.NoError(t, a.SetDeck("p", d))
-	got, head, err := b.Snapshot("p")
-	require.NoError(t, err)
-	assert.Equal(t, 0, head)
-	assert.Equal(t, "imported", got.Title)
-	assert.Equal(t, "\n", titleText(t, b, "p"))
-}
