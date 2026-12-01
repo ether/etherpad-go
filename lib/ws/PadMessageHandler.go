@@ -98,12 +98,12 @@ type PadMessageHandler struct {
 	// sheets tracks what this instance's clients of each sheet were sent.
 	sheets sheetState
 	// sheetOps: session id -> the sheet op version its client understands.
-	sheetOps  sync.Map
+	sheetOps sync.Map
 	// slidesManager orders and stores the decks (document type "slides").
 	slidesManager *slidesdoc.Manager
 	slides        slidesState
-	retention *pad.Retention
-	cluster   *clusterState
+	retention     *pad.Retention
+	cluster       *clusterState
 	// deletionTokens are the pads' deletion tokens.
 	deletionTokens *pad.DeletionTokens
 }
