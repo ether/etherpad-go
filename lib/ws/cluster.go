@@ -194,6 +194,10 @@ func (p *PadMessageHandler) scheduleCatchUp(padID string) {
 					p.flushSheet(pd.Id, "", nil, 0)
 					return
 				}
+				if pd.DocumentType == DocumentTypeSlides {
+					p.flushSlides(pd.Id, "", nil, 0)
+					return
+				}
 				p.updatePadClients(pd, nil)
 			})
 			if !cached {

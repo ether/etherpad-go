@@ -19,6 +19,8 @@ const (
 	msgUserChanges    = "USER_CHANGES"
 	msgSheetOp        = "SHEET_OP"
 	msgSheetPresence  = "SHEET_PRESENCE"
+	msgSlidesOp       = "SLIDES_OP"
+	msgSlidesPresence = "SLIDES_PRESENCE"
 	msgUserInfoUpdate = "USERINFO_UPDATE"
 	msgGetChatMsgs    = "GET_CHAT_MESSAGES"
 	msgChangesetReq   = "CHANGESET_REQ"
@@ -101,7 +103,7 @@ func (c *Client) dispatchMessage(message []byte, retrievedSettings *settings.Set
 	// in etherpad-lite. Ephemeral traffic like SHEET_PRESENCE arrives per
 	// keystroke and must not burn the commit budget — a drained budget
 	// silently drops the commit itself and edits are lost.
-	if msgType == msgUserChanges || msgType == msgSheetOp {
+	if msgType == msgUserChanges || msgType == msgSheetOp || msgType == msgSlidesOp {
 		retrievedSettings.CommitRateLimiting.LoadTest = retrievedSettings.LoadTest
 		if err := ratelimiter.CheckRateLimit(ratelimiter.IPAddress(c.ClientIP), retrievedSettings.CommitRateLimiting); err != nil {
 			logger.Warnf("Rate limited IP %s. To rate limit less, raise commitRateLimiting in settings.json", retrievedSettings.LogIP(c.ClientIP))
@@ -143,6 +145,14 @@ func (c *Client) dispatchMessage(message []byte, retrievedSettings *settings.Set
 	case msgSheetPresence:
 		if presence, ok := decodeInto[ws.SheetPresenceIncoming](message, msgType, logger); ok {
 			c.Handler.HandlePresence(c, presence)
+		}
+	case msgSlidesOp:
+		if op, ok := decodeInto[ws.SlidesOpIncoming](message, msgType, logger); ok {
+			c.Handler.EnqueueSlidesOp(c, op)
+		}
+	case msgSlidesPresence:
+		if presence, ok := decodeInto[ws.SlidesPresenceIncoming](message, msgType, logger); ok {
+			c.Handler.HandleSlidesPresence(c, presence)
 		}
 	case msgUserInfoUpdate:
 		if userInfoChange, ok := decodeInto[UserInfoUpdateWrapper](message, msgType, logger); ok {

@@ -31,6 +31,7 @@ import (
 	"github.com/ether/etherpad-go/lib/settings"
 	"github.com/ether/etherpad-go/lib/settings/clientVars"
 	"github.com/ether/etherpad-go/lib/sheetdoc"
+	"github.com/ether/etherpad-go/lib/slidesdoc"
 	"github.com/ether/etherpad-go/lib/utils"
 	"github.com/ether/etherpad-go/lib/ws/constants"
 	"go.uber.org/zap"
@@ -98,6 +99,9 @@ type PadMessageHandler struct {
 	sheets sheetState
 	// sheetOps: session id -> the sheet op version its client understands.
 	sheetOps  sync.Map
+	// slidesManager orders and stores the decks (document type "slides").
+	slidesManager *slidesdoc.Manager
+	slides        slidesState
 	retention *pad.Retention
 	cluster   *clusterState
 	// deletionTokens are the pads' deletion tokens.
@@ -120,6 +124,7 @@ func NewPadMessageHandler(db db2.DataStore, hooks *hooks.Hook, padManager *pad.M
 		Logger:         logger,
 		hooks:          hooks,
 		sheetManager:   sheetdoc.NewManager(db),
+		slidesManager:  slidesdoc.NewManager(db),
 		deletionTokens: pad.NewDeletionTokens(db),
 	}
 	padMessageHandler.padChannels = NewChannelOperator(&padMessageHandler)
@@ -1517,7 +1522,12 @@ func (p *PadMessageHandler) HandleClientReadyMessage(ready ws.ClientReady, clien
 
 	// Spreadsheet documents take a separate path: SHEET_VARS instead of
 	// CLIENT_VARS, backed by the sheet document manager rather than the text
-	// changeset model. The /s/:pad client identifies itself via component.
+	// changeset model. The /s/:pad client identifies itself via component;
+	// presentations (/d/:pad) likewise get SLIDES_VARS.
+	if ready.Data.Component == DocumentTypeSlides {
+		p.HandleSlidesClientReady(ready, client, thisSession)
+		return
+	}
 	if ready.Data.Component == "sheet" {
 		p.HandleSheetClientReady(ready, client, thisSession)
 		return
