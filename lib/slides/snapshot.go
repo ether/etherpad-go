@@ -2,6 +2,7 @@ package slides
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/ether/etherpad-go/lib/apool"
 )
@@ -41,17 +42,33 @@ func (d *Deck) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &j); err != nil {
 		return err
 	}
+	for n, a := range j.Pool.NumToAttrib {
+		if len(a) != 2 {
+			return fmt.Errorf("pool attribute %d: want [key, value]", n)
+		}
+	}
 	pool := apool.NewAPool()
 	pool.FromJsonable(apool.APool{NumToAttribRaw: j.Pool.NumToAttrib, NextNum: j.Pool.NextNum})
-	*d = Deck{Title: j.Title, Width: j.Width, Height: j.Height, Theme: j.Theme, Slides: j.Slides, Pool: pool}
-	if d.Slides == nil {
-		d.Slides = []*Slide{}
+	if err := pool.Check(); err != nil {
+		return fmt.Errorf("pool: %w", err)
 	}
-	for _, s := range d.Slides {
+	if j.Slides == nil {
+		j.Slides = []*Slide{}
+	}
+	for i, s := range j.Slides {
+		if s == nil {
+			return fmt.Errorf("slide %d is null", i)
+		}
 		if s.Elements == nil {
 			s.Elements = []*Element{}
 		}
+		for k, e := range s.Elements {
+			if e == nil {
+				return fmt.Errorf("slide %s: element %d is null", s.Id, k)
+			}
+		}
 	}
+	*d = Deck{Title: j.Title, Width: j.Width, Height: j.Height, Theme: j.Theme, Slides: j.Slides, Pool: pool}
 	return nil
 }
 

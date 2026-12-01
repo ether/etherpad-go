@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/ether/etherpad-go/lib/apool"
 	"github.com/ether/etherpad-go/lib/changeset"
@@ -129,9 +130,11 @@ func NewDeck() *Deck {
 func NewSlide(id, layout string, width, height int) *Slide {
 	s := &Slide{Id: id, Layout: layout, Notes: EmptyText(), Elements: []*Element{}}
 	w, h := float64(width), float64(height)
-	box := func(suffix, role string, x, y, bw, bh, size float64, align string) *Element {
+	// Element ids only need to be unique within their slide, so the
+	// placeholders are simply named after their role.
+	box := func(name, role string, x, y, bw, bh, size float64, align string) *Element {
 		t := EmptyText()
-		return &Element{Id: id + "-" + suffix, Type: TypeText, X: x, Y: y, W: bw, H: bh,
+		return &Element{Id: name, Type: TypeText, X: x, Y: y, W: bw, H: bh,
 			Text: &t, FontSize: size, Align: align, VAlign: "middle", Role: role}
 	}
 	switch layout {
@@ -254,27 +257,42 @@ func checkStyle(fill, stroke, color, font, align, valign string) error {
 }
 
 // checkAText checks the shape of an attributed text (not its attributes'
-// meaning): it ends with a newline and its attribution covers it exactly.
+// meaning): it ends with a newline, and its attribution walks the text run by
+// run with the right character and newline counts, as changesets expect.
 func checkAText(t apool.AText) error {
 	if len(t.Text) == 0 || t.Text[len(t.Text)-1] != '\n' {
 		return fmt.Errorf("text must end with a newline")
 	}
-	if utils.RuneCount(t.Text) > MaxTextLen {
+	total := utils.RuneCount(t.Text)
+	if total > MaxTextLen {
 		return fmt.Errorf("text too long")
 	}
 	ops, err := changeset.DeserializeOps(t.Attribs)
 	if err != nil {
 		return fmt.Errorf("attribs: %w", err)
 	}
-	n := 0
+	rest := t.Text
+	covered := 0
 	for _, op := range *ops {
 		if op.OpCode != "+" {
 			return fmt.Errorf("attribs: only inserts allowed")
 		}
-		n += op.Chars
+		if op.Chars <= 0 || op.Chars > total-covered || op.Lines < 0 {
+			return fmt.Errorf("attribs: run of %d chars does not fit", op.Chars)
+		}
+		cut := utils.RuneByteOffset(rest, op.Chars)
+		run := rest[:cut]
+		rest = rest[cut:]
+		covered += op.Chars
+		if n := strings.Count(run, "\n"); n != op.Lines {
+			return fmt.Errorf("attribs: run has %d newlines, says %d", n, op.Lines)
+		}
+		if op.Lines > 0 && run[len(run)-1] != '\n' {
+			return fmt.Errorf("attribs: a multi-line run must end with a newline")
+		}
 	}
-	if n != utils.RuneCount(t.Text) {
-		return fmt.Errorf("attribs cover %d of %d chars", n, utils.RuneCount(t.Text))
+	if covered != total {
+		return fmt.Errorf("attribs cover %d of %d chars", covered, total)
 	}
 	return nil
 }

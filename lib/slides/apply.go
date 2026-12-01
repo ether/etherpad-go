@@ -31,7 +31,7 @@ func (d *Deck) Apply(op Op) error {
 			d.Height = *p.Height
 		}
 		if p.Theme != nil {
-			d.Theme = *p.Theme
+			p.Theme.apply(&d.Theme)
 		}
 		return nil
 

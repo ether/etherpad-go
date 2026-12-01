@@ -26,12 +26,28 @@ func (doc *Document) Log() []Op   { return doc.log }
 // Submit rebases op from its base revision to the head, applies it and logs
 // the rebased op. It returns the new head.
 func (doc *Document) Submit(op Op) (int, error) {
+	rev, _, err := doc.SubmitOnce(op)
+	return rev, err
+}
+
+// SubmitOnce is Submit for ops a client may send twice (after a lost
+// acknowledgement): an op whose Cid is already logged after its base
+// revision is not applied again. duplicate reports that; rev is then the
+// revision of the logged op.
+func (doc *Document) SubmitOnce(op Op) (rev int, duplicate bool, err error) {
 	if err := op.Validate(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	head := len(doc.log)
 	if op.BaseRev < 0 || op.BaseRev > head {
-		return 0, fmt.Errorf("submit: baseRev %d out of range (head %d)", op.BaseRev, head)
+		return 0, false, fmt.Errorf("submit: baseRev %d out of range (head %d)", op.BaseRev, head)
+	}
+	if op.Cid != "" {
+		for i := op.BaseRev; i < head; i++ {
+			if doc.log[i].Cid == op.Cid {
+				return i + 1, true, nil
+			}
+		}
 	}
 	for _, applied := range doc.log[op.BaseRev:] {
 		op = doc.deck.Transform(op, applied)
@@ -39,10 +55,10 @@ func (doc *Document) Submit(op Op) (int, error) {
 	op.BaseRev = head
 	op = doc.deck.Normalize(op)
 	if err := doc.deck.Apply(op); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	doc.log = append(doc.log, op)
-	return len(doc.log), nil
+	return len(doc.log), false, nil
 }
 
 // Normalize marks an op that would change nothing as a noop: its target is

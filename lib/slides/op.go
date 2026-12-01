@@ -57,10 +57,40 @@ type Op struct {
 
 // DeckPatch sets deck properties; nil fields stay.
 type DeckPatch struct {
-	Title  *string `json:"title,omitempty"`
-	Width  *int    `json:"width,omitempty"`
-	Height *int    `json:"height,omitempty"`
-	Theme  *Theme  `json:"theme,omitempty"`
+	Title  *string     `json:"title,omitempty"`
+	Width  *int        `json:"width,omitempty"`
+	Height *int        `json:"height,omitempty"`
+	Theme  *ThemePatch `json:"theme,omitempty"`
+}
+
+// ThemePatch sets theme properties, each its own register; nil stays, ""
+// clears.
+type ThemePatch struct {
+	Background *string `json:"background,omitempty"`
+	TextColor  *string `json:"textColor,omitempty"`
+	Accent     *string `json:"accent,omitempty"`
+	Font       *string `json:"font,omitempty"`
+}
+
+func (p *ThemePatch) apply(t *Theme) {
+	for _, f := range []struct {
+		dst *string
+		v   *string
+	}{{&t.Background, p.Background}, {&t.TextColor, p.TextColor}, {&t.Accent, p.Accent}, {&t.Font, p.Font}} {
+		if f.v != nil {
+			*f.dst = *f.v
+		}
+	}
+}
+
+func (p *ThemePatch) validate() error {
+	str := func(v *string) string {
+		if v == nil {
+			return ""
+		}
+		return *v
+	}
+	return checkStyle(str(p.Background), str(p.TextColor), str(p.Accent), str(p.Font), "", "")
 }
 
 // SlidePatch sets slide properties; nil fields stay.
@@ -128,7 +158,7 @@ func (op Op) Validate() error {
 			}
 		}
 		if p.Theme != nil {
-			if err := checkStyle(p.Theme.Background, p.Theme.TextColor, p.Theme.Accent, p.Theme.Font, "", ""); err != nil {
+			if err := p.Theme.validate(); err != nil {
 				return fmt.Errorf("setDeck: %w", err)
 			}
 		}

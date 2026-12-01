@@ -49,7 +49,7 @@ func TestConvergence(t *testing.T) {
 		seen := make([]int, clients)
 		// typed[box] = tokens inserted into that box by ops that were not dropped
 		typed := map[string][]string{}
-		boxes := []string{"s1-title", "s1-subtitle", ""}
+		boxes := []string{"title", "subtitle", ""}
 		nextEl := 0
 
 		for step := 0; step < 40; step++ {
