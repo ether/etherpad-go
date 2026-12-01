@@ -145,28 +145,30 @@ type SecretMethods interface {
 	DeleteSecretParams(id string) error
 }
 
-// SheetMethods persist spreadsheet documents (header snapshot + op-log),
-// keyed by pad id (a sheet document is a pad with document_type "sheet").
-type SheetMethods interface {
-	SaveSheet(padId string, head int, snapshot string) error
-	GetSheet(padId string) (*db.SheetDB, error)
-	DoesSheetExist(padId string) (*bool, error)
-	RemoveSheet(padId string) error
-	// SaveSheetOp stores op as revision rev. Ops are write-once: if rev is
+// DocLogMethods persist op-log documents - sheets and presentations: a
+// snapshot plus the log of the ops that built it, keyed by pad id (tables
+// doc_snapshot and doc_op). A pad has one document type, so its id names at
+// most one such document.
+type DocLogMethods interface {
+	SaveDocSnapshot(padId string, head int, snapshot string) error
+	GetDocSnapshot(padId string) (*db.DocSnapshotDB, error)
+	DoesDocExist(padId string) (*bool, error)
+	RemoveDoc(padId string) error
+	// SaveDocOp stores op as revision rev. Ops are write-once: if rev is
 	// taken (another instance stored it first) it returns ErrConflict.
-	SaveSheetOp(padId string, rev int, op string, authorId *string, timestamp int64) error
-	// GetSheetVersion returns what the stored sheet is at, without its
+	SaveDocOp(padId string, rev int, op string, authorId *string, timestamp int64) error
+	// GetDocVersion returns what the stored document is at, without its
 	// snapshot.
-	GetSheetVersion(padId string) (*SheetVersion, error)
-	// ResetSheet replaces the workbook: it removes the ops, stores snapshot
+	GetDocVersion(padId string) (*DocVersion, error)
+	// ResetDoc replaces the document: it removes the ops, stores snapshot
 	// at head 0 and starts a new epoch, all or nothing. snapshot is also
 	// kept as the op row at rev 0, the base the history starts from.
-	ResetSheet(padId string, snapshot string) error
-	GetSheetOps(padId string, startRev int, endRev int) (*[]db.SheetOpDB, error)
-	// GetSheetOpInfo is GetSheetOps without the ops themselves (Op is
+	ResetDoc(padId string, snapshot string) error
+	GetDocOps(padId string, startRev int, endRev int) (*[]db.DocOpDB, error)
+	// GetDocOpInfo is GetDocOps without the ops themselves (Op is
 	// empty): revision, author and time, for the version history.
-	GetSheetOpInfo(padId string, startRev int, endRev int) (*[]db.SheetOpDB, error)
-	RemoveSheetOps(padId string) error
+	GetDocOpInfo(padId string, startRev int, endRev int) (*[]db.DocOpDB, error)
+	RemoveDocOps(padId string) error
 }
 
 type DataStore interface {
@@ -178,7 +180,7 @@ type DataStore interface {
 	ServerMethods
 	OIDCMethods
 	SecretMethods
-	SheetMethods
+	DocLogMethods
 	ConsistencyMethods
 	ClusterMethods
 	APIKeyMethods

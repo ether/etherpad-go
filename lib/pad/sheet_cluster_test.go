@@ -129,25 +129,25 @@ type sheetFaultStore struct {
 	db.DataStore
 	failOp       atomic.Bool
 	failSnapshot atomic.Bool
-	beforeOp     func() // runs once before the next SaveSheetOp
+	beforeOp     func() // runs once before the next SaveDocOp
 	once         sync.Once
 }
 
-func (f *sheetFaultStore) SaveSheetOp(padId string, rev int, op string, authorId *string, ts int64) error {
+func (f *sheetFaultStore) SaveDocOp(padId string, rev int, op string, authorId *string, ts int64) error {
 	if f.failOp.Load() {
 		return errSimulated
 	}
 	if f.beforeOp != nil {
 		f.once.Do(f.beforeOp)
 	}
-	return f.DataStore.SaveSheetOp(padId, rev, op, authorId, ts)
+	return f.DataStore.SaveDocOp(padId, rev, op, authorId, ts)
 }
 
-func (f *sheetFaultStore) SaveSheet(padId string, head int, snapshot string) error {
+func (f *sheetFaultStore) SaveDocSnapshot(padId string, head int, snapshot string) error {
 	if f.failSnapshot.Load() {
 		return errSimulated
 	}
-	return f.DataStore.SaveSheet(padId, head, snapshot)
+	return f.DataStore.SaveDocSnapshot(padId, head, snapshot)
 }
 
 func TestSheetWriteFailures(t *testing.T) {

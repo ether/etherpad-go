@@ -139,7 +139,7 @@ func TestMemoryStoreDoesNotAliasAuthorPointers(t *testing.T) {
 	if err := m.SaveChatMessage("p", 0, &author, 0, "hi"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SaveSheetOp("p", 1, "{}", &author, 0); err != nil {
+	if err := m.SaveDocOp("p", 1, "{}", &author, 0); err != nil {
 		t.Fatal(err)
 	}
 	author = "a.changed-later"
@@ -152,7 +152,7 @@ func TestMemoryStoreDoesNotAliasAuthorPointers(t *testing.T) {
 	if err != nil || len(*chats) != 1 || *(*chats)[0].AuthorId != "a.original" {
 		t.Fatalf("stored chat author changed: %v %v", chats, err)
 	}
-	ops, err := m.GetSheetOps("p", 1, 1)
+	ops, err := m.GetDocOps("p", 1, 1)
 	if err != nil || len(*ops) != 1 || *(*ops)[0].AuthorId != "a.original" {
 		t.Fatalf("stored sheet op author changed: %v %v", ops, err)
 	}

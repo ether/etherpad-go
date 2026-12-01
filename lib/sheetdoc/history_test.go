@@ -59,8 +59,8 @@ func TestHistoryWithoutStoredBase(t *testing.T) {
 	store := db.NewMemoryDataStore()
 	m := NewManager(store)
 	set(t, m, "p", DefaultSheetID, 0, 0, "a", "a.1", 1)
-	store.RemoveSheetOps("p")
-	_ = store.SaveSheetOp("p", 1, `{"type":"setCell","sheet":"s1","row":0,"col":0,"raw":"a"}`, nil, 1)
+	store.RemoveDocOps("p")
+	_ = store.SaveDocOp("p", 1, `{"type":"setCell","sheet":"s1","row":0,"col":0,"raw":"a"}`, nil, 1)
 	wb, err := NewManager(store).WorkbookAt("p", 0)
 	if err != nil || raw(t, wb, DefaultSheetID, 0, 0) != "" {
 		t.Fatalf("fresh base: %v", err)
@@ -70,7 +70,7 @@ func TestHistoryWithoutStoredBase(t *testing.T) {
 	if err := m.SetWorkbook("p", sheet.NewWorkbook()); err != nil {
 		t.Fatal(err)
 	}
-	_ = store.RemoveSheetOps("p")
+	_ = store.RemoveDocOps("p")
 	if _, _, ok, _ := m.History("p"); ok {
 		t.Error("history available without base")
 	}
@@ -146,7 +146,7 @@ func TestHistoryOfAnOldImportIsUnavailable(t *testing.T) {
 	wb := sheet.NewWorkbook()
 	wb.AddSheet(DefaultSheetID, "Sheet1").SetCell(sheet.CellRef{Row: 5, Col: 5}, sheet.Cell{Raw: "imported"})
 	snap, _ := json.Marshal(sheet.NewDocument(wb).Workbook().Snapshot())
-	if err := store.SaveSheet("p", 0, string(snap)); err != nil {
+	if err := store.SaveDocSnapshot("p", 0, string(snap)); err != nil {
 		t.Fatal(err)
 	}
 	m := NewManager(store)

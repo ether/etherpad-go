@@ -63,8 +63,8 @@ func scanPadMeta(exists bool, saved []byte, public *bool, readOnly *string, sett
 	return meta, nil
 }
 
-// SheetVersion is what a stored sheet document is at.
-type SheetVersion struct {
+// DocVersion is what a stored op-log document is at.
+type DocVersion struct {
 	Exists bool
 	// Head is the revision the stored snapshot is at.
 	Head int
@@ -76,8 +76,8 @@ type SheetVersion struct {
 	Epoch int
 }
 
-// Latest is the revision the sheet is at.
-func (v *SheetVersion) Latest() int { return max(v.Head, v.OpHead) }
+// Latest is the revision the document is at.
+func (v *DocVersion) Latest() int { return max(v.Head, v.OpHead) }
 
 // RevisionDelta is a stored revision without its full text.
 type RevisionDelta struct {
