@@ -21,7 +21,7 @@ func TestXlsxImportExportThroughManager(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	// sheet/sheet_op FK references pad(id); create the pad row first.
+	// doc_snapshot/doc_op FK references pad(id); create the pad row first.
 	if err := store.CreatePad("p1", dbmodel.PadDB{
 		ID:             "p1",
 		DocumentType:   "sheet",

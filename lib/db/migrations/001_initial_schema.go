@@ -27,6 +27,7 @@ func GetMigrations() []Migration {
 		migration018Accounts(),
 		migration019Tokens(),
 		migration020InstanceFlags(),
+		migration021DocLogTables(),
 	}
 }
 

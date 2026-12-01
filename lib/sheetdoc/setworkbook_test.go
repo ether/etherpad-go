@@ -36,7 +36,7 @@ func TestSetWorkbookReplacesStateAndClearsOps(t *testing.T) {
 	}
 
 	// A subsequent op must succeed at rev 1 (proves prior ops were cleared so
-	// the write-once sheet_op PK does not block it).
+	// the write-once doc_op PK does not block it).
 	_, rev, err := m.Submit("p1", sheet.Op{Type: sheet.OpSetCell, Sheet: "Imported", Row: 1, Col: 0, Raw: strptr("more"), BaseRev: 0}, nil, 2)
 	if err != nil {
 		t.Fatalf("Submit after import: %v", err)

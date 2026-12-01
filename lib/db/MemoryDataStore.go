@@ -48,9 +48,9 @@ type MemoryDataStore struct {
 	serverVersion *db.ServerVersion
 	oidcStorage   map[string]string
 	secretParams  map[string]memorySecretRow
-	sheetStore    map[string]db.SheetDB
-	sheetOps      map[string]map[int]db.SheetOpDB
-	sheetEpoch    map[string]int
+	docSnapshots  map[string]db.DocSnapshotDB
+	docOps        map[string]map[int]db.DocOpDB
+	docEpoch      map[string]int
 	// authorExtra and tokenTransfers: author_privacy.go.
 	authorExtra    map[string]memoryAuthorExtra
 	tokenTransfers map[string]TokenTransfer
@@ -1161,8 +1161,8 @@ func NewMemoryDataStore() *MemoryDataStore {
 		groupStore:         make(map[string]string),
 		oidcStorage:        make(map[string]string),
 		secretParams:       make(map[string]memorySecretRow),
-		sheetStore:         make(map[string]db.SheetDB),
-		sheetOps:           make(map[string]map[int]db.SheetOpDB),
+		docSnapshots:       make(map[string]db.DocSnapshotDB),
+		docOps:             make(map[string]map[int]db.DocOpDB),
 		oauthAccessTokens:  make(map[string]OAuthTokenRow),
 		oauthRefreshTokens: make(map[string]OAuthRefreshTokenRow),
 		oauthAuthCodes:     make(map[string]OAuthTokenRow),

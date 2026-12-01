@@ -35,7 +35,7 @@ func (m *Manager) History(padId string) (revs []Revision, head int, available bo
 	if err != nil {
 		return nil, 0, false, err
 	}
-	rows, err := m.store.GetSheetOpInfo(padId, 1, head)
+	rows, err := m.store.GetDocOpInfo(padId, 1, head)
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -72,7 +72,7 @@ func (m *Manager) WorkbookAt(padId string, rev int) (*sheet.Workbook, error) {
 // workbookAt is WorkbookAt in epoch: ErrHistoryChanged if the workbook was
 // replaced meanwhile. The result belongs to the caller.
 func (m *Manager) workbookAt(padId string, epoch, rev int) (*sheet.Workbook, error) {
-	v, err := m.store.GetSheetVersion(padId)
+	v, err := m.store.GetDocVersion(padId)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func (m *Manager) base(padId string, epoch int) (*sheet.Workbook, error) {
 		}
 		return wb, nil
 	}
-	rows, err := m.store.GetSheetOps(padId, 0, 0)
+	rows, err := m.store.GetDocOps(padId, 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func (m *Manager) base(padId string, epoch int) (*sheet.Workbook, error) {
 }
 
 func (m *Manager) sameEpoch(padId string, epoch int) error {
-	v, err := m.store.GetSheetVersion(padId)
+	v, err := m.store.GetDocVersion(padId)
 	if err != nil {
 		return err
 	}

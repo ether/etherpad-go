@@ -132,6 +132,9 @@ func tables(t *testing.T, conn *sql.DB) []string {
 	return out
 }
 
+// renamedTables: old name -> name in the current schema.
+var renamedTables = map[string]string{"sheet": "doc_snapshot", "sheet_op": "doc_op"}
+
 // copyIntoOldSchema creates a database at schema version v and copies the
 // source rows into it, only the columns that version has.
 func copyIntoOldSchema(t *testing.T, srcPath, dstPath string, v int) {
@@ -150,7 +153,12 @@ func copyIntoOldSchema(t *testing.T, srcPath, dstPath string, v int) {
 			quoted[i] = `"` + c + `"`
 		}
 		list := strings.Join(quoted, ",")
-		_, err := dst.Exec(fmt.Sprintf(`INSERT INTO main."%s" (%s) SELECT %s FROM src."%s"`, table, list, list, table))
+		// Tables renamed by a later migration have their new name in src.
+		from := table
+		if renamed, ok := renamedTables[table]; ok {
+			from = renamed
+		}
+		_, err := dst.Exec(fmt.Sprintf(`INSERT INTO main."%s" (%s) SELECT %s FROM src."%s"`, table, list, list, from))
 		require.NoError(t, err, "copying %s", table)
 	}
 	var n int
