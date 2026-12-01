@@ -57,3 +57,40 @@ func TestMigration021KeepsTheData(t *testing.T) {
 		t.Fatalf("cascade: %d rows left, %v", n, err)
 	}
 }
+
+// Interrupted after the first rename (no version recorded), or after both:
+// running the migration again finishes the job instead of failing.
+func TestMigration021CanRunAgain(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:m021b?mode=memory&cache=shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for _, m := range GetMigrations() {
+		if m.Version < 21 {
+			if err := m.Up(db, DialectSQLite); err != nil {
+				t.Fatalf("migration %d: %v", m.Version, err)
+			}
+		}
+	}
+	if _, err := db.Exec(`ALTER TABLE sheet RENAME TO doc_snapshot`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := migration021DocLogTables().Up(db, DialectSQLite); err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+	}
+	for _, table := range []string{"doc_snapshot", "doc_op"} {
+		ok, err := tableExists(db, DialectSQLite, table)
+		if err != nil || !ok {
+			t.Fatalf("%s missing: %v", table, err)
+		}
+	}
+	for _, table := range []string{"sheet", "sheet_op"} {
+		if ok, _ := tableExists(db, DialectSQLite, table); ok {
+			t.Fatalf("%s still there", table)
+		}
+	}
+}
