@@ -299,7 +299,7 @@ func testSlidesRefusals(t *testing.T, ds testutils.TestDataStore) {
 	// under the text pad's id.
 	h.EnqueueSlidesOp(textClient, slidesOpMsg(t, typeInTitle(t, "r:6", "\n", 0, "x", 0, nil, "")))
 	time.Sleep(100 * time.Millisecond)
-	exists, err := ds.DS.DoesSheetExist("textPadNotDeck")
+	exists, err := ds.DS.DoesDocExist("textPadNotDeck")
 	require.NoError(t, err)
 	assert.False(t, *exists)
 	assert.Empty(t, slidesFrames(textClient))

@@ -1,11 +1,9 @@
 // Package slidesdoc keeps the live presentation documents: it orders each
 // deck's ops, stores them and brings cached decks up to the stored state.
 //
-// It works like lib/sheetdoc and shares its storage: a deck is a pad of
-// document type "slides", and its snapshot and op log live in the same
-// tables as a sheet's (sheet, sheet_op), keyed by the pad id. Those tables
-// hold a JSON snapshot and JSON ops of whatever op-log document the pad is;
-// a pad is only ever one document type.
+// It works like lib/sheetdoc and uses the same storage: a deck is a pad of
+// document type "slides", and its snapshot and op log live in doc_snapshot
+// and doc_op, keyed by the pad id (a pad is only ever one document type).
 package slidesdoc
 
 import (
@@ -90,7 +88,7 @@ func (m *Manager) withDoc(padId string, fn func(e *entry) error) error {
 
 // sync brings e up to the stored state. The caller holds e.mu.
 func (m *Manager) sync(padId string, e *entry) error {
-	v, err := m.store.GetSheetVersion(padId)
+	v, err := m.store.GetDocVersion(padId)
 	if err != nil {
 		return err
 	}
@@ -112,13 +110,13 @@ func (m *Manager) sync(padId string, e *entry) error {
 		if err != nil {
 			return err
 		}
-		if err := m.store.SaveSheet(padId, 0, string(snap)); err != nil {
+		if err := m.store.SaveDocSnapshot(padId, 0, string(snap)); err != nil {
 			return err
 		}
 		// The base the history starts from; another instance creating the
 		// deck at the same moment stores the same one.
-		_ = m.store.SaveSheetOp(padId, 0, string(snap), nil, time.Now().UnixMilli())
-		if v, err = m.store.GetSheetVersion(padId); err != nil {
+		_ = m.store.SaveDocOp(padId, 0, string(snap), nil, time.Now().UnixMilli())
+		if v, err = m.store.GetDocVersion(padId); err != nil {
 			return err
 		}
 	}
@@ -131,8 +129,8 @@ func (m *Manager) sync(padId string, e *entry) error {
 }
 
 // loadStored builds the document from the stored snapshot and ops.
-func (m *Manager) loadStored(padId string, v *db.SheetVersion) (*slides.Document, error) {
-	sd, err := m.store.GetSheet(padId)
+func (m *Manager) loadStored(padId string, v *db.DocVersion) (*slides.Document, error) {
+	sd, err := m.store.GetDocSnapshot(padId)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +163,7 @@ func (m *Manager) storedOps(padId string, from, to int) ([]StoredOp, error) {
 	if to < from {
 		return nil, nil
 	}
-	opsDB, err := m.store.GetSheetOps(padId, from, to)
+	opsDB, err := m.store.GetDocOps(padId, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +234,7 @@ func (m *Manager) submitOnce(padId string, op slides.Op, authorId *string, tsMil
 		opBytes, err := json.Marshal(applied)
 		if err == nil {
 			// Storing the op is the commit point.
-			err = m.store.SaveSheetOp(padId, newRev, string(opBytes), authorId, tsMillis)
+			err = m.store.SaveDocOp(padId, newRev, string(opBytes), authorId, tsMillis)
 		}
 		if err != nil {
 			// The cached deck holds an op that is not stored: forget it,
@@ -255,7 +253,7 @@ func (m *Manager) submitOnce(padId string, op slides.Op, authorId *string, tsMil
 // writing it fails, the next load applies the ops after it.
 func (m *Manager) saveSnapshot(padId string, e *entry) {
 	if b, err := json.Marshal(e.doc.Deck()); err == nil {
-		_ = m.store.SaveSheet(padId, e.doc.Head(), string(b))
+		_ = m.store.SaveDocSnapshot(padId, e.doc.Head(), string(b))
 	}
 }
 
