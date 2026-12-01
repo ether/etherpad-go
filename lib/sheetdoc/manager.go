@@ -75,7 +75,7 @@ func (m *Manager) withDoc(padId string, fn func(e *entry) error) error {
 
 // sync brings e up to the stored state. The caller holds e.mu.
 func (m *Manager) sync(padId string, e *entry) error {
-	v, err := m.store.GetSheetVersion(padId)
+	v, err := m.store.GetDocVersion(padId)
 	if err != nil {
 		return err
 	}
@@ -101,15 +101,15 @@ func (m *Manager) sync(padId string, e *entry) error {
 		if err != nil {
 			return err
 		}
-		if err := m.store.SaveSheet(padId, 0, string(snapBytes)); err != nil {
+		if err := m.store.SaveDocSnapshot(padId, 0, string(snapBytes)); err != nil {
 			return err
 		}
 		// The base the history starts from. Another instance creating the
 		// sheet at the same moment stores the same one.
-		_ = m.store.SaveSheetOp(padId, 0, string(snapBytes), nil, time.Now().UnixMilli())
+		_ = m.store.SaveDocOp(padId, 0, string(snapBytes), nil, time.Now().UnixMilli())
 		// Another instance may have created it at the same moment; take
 		// what is stored now.
-		if v, err = m.store.GetSheetVersion(padId); err != nil {
+		if v, err = m.store.GetDocVersion(padId); err != nil {
 			return err
 		}
 	}
@@ -122,8 +122,8 @@ func (m *Manager) sync(padId string, e *entry) error {
 }
 
 // loadStored builds the document from the stored snapshot and ops.
-func (m *Manager) loadStored(padId string, v *db.SheetVersion) (*sheet.Document, error) {
-	sd, err := m.store.GetSheet(padId)
+func (m *Manager) loadStored(padId string, v *db.DocVersion) (*sheet.Document, error) {
+	sd, err := m.store.GetDocSnapshot(padId)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func (m *Manager) storedOps(padId string, from, to int) ([]StoredOp, error) {
 	if to < from {
 		return nil, nil
 	}
-	opsDB, err := m.store.GetSheetOps(padId, from, to)
+	opsDB, err := m.store.GetDocOps(padId, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +256,7 @@ func (m *Manager) commit(padId string, e *entry, op sheet.Op, authorId *string, 
 	opBytes, err := json.Marshal(applied)
 	if err == nil {
 		// Storing the op is the commit point.
-		err = m.store.SaveSheetOp(padId, newRev, string(opBytes), authorId, tsMillis)
+		err = m.store.SaveDocOp(padId, newRev, string(opBytes), authorId, tsMillis)
 	}
 	if err != nil {
 		// The cached document holds an op that is not stored: forget
@@ -271,7 +271,7 @@ func (m *Manager) commit(padId string, e *entry, op sheet.Op, authorId *string, 
 // ops; if writing it fails, the next load applies the ops after it.
 func (m *Manager) saveSnapshot(padId string, e *entry) {
 	if snapBytes, err := json.Marshal(e.doc.Workbook().Snapshot()); err == nil {
-		_ = m.store.SaveSheet(padId, e.doc.Head(), string(snapBytes))
+		_ = m.store.SaveDocSnapshot(padId, e.doc.Head(), string(snapBytes))
 	}
 }
 
@@ -293,7 +293,7 @@ func (m *Manager) SetWorkbook(padId string, wb *sheet.Workbook) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.doc = nil
-	return m.store.ResetSheet(padId, string(snapBytes))
+	return m.store.ResetDoc(padId, string(snapBytes))
 }
 
 // Snapshot returns the current workbook snapshot and head (for the initial
