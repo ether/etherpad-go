@@ -31,6 +31,7 @@ import (
 	"github.com/ether/etherpad-go/lib/settings"
 	"github.com/ether/etherpad-go/lib/settings/clientVars"
 	"github.com/ether/etherpad-go/lib/sheetdoc"
+	"github.com/ether/etherpad-go/lib/slidesdoc"
 	"github.com/ether/etherpad-go/lib/utils"
 	"github.com/ether/etherpad-go/lib/ws/constants"
 	"go.uber.org/zap"
@@ -97,9 +98,14 @@ type PadMessageHandler struct {
 	// sheets tracks what this instance's clients of each sheet were sent.
 	sheets sheetState
 	// sheetOps: session id -> the sheet op version its client understands.
-	sheetOps  sync.Map
-	retention *pad.Retention
-	cluster   *clusterState
+	sheetOps sync.Map
+	// slidesManager orders and stores the decks (document type "slides").
+	slidesManager *slidesdoc.Manager
+	slides        slidesState
+	// slidesSessions: session id -> the deck it joined.
+	slidesSessions sync.Map
+	retention      *pad.Retention
+	cluster        *clusterState
 	// deletionTokens are the pads' deletion tokens.
 	deletionTokens *pad.DeletionTokens
 }
@@ -120,6 +126,7 @@ func NewPadMessageHandler(db db2.DataStore, hooks *hooks.Hook, padManager *pad.M
 		Logger:         logger,
 		hooks:          hooks,
 		sheetManager:   sheetdoc.NewManager(db),
+		slidesManager:  slidesdoc.NewManager(db),
 		deletionTokens: pad.NewDeletionTokens(db),
 	}
 	padMessageHandler.padChannels = NewChannelOperator(&padMessageHandler)
@@ -1437,6 +1444,7 @@ func (p *PadMessageHandler) correctMarkersInPad(atext apool.AText, apool apool.A
 
 func (p *PadMessageHandler) HandleDisconnectOfPadClient(client *Client, settings *settings.Settings, logger *zap.SugaredLogger) {
 	p.sheetOps.Delete(client.SessionId)
+	p.slidesSessions.Delete(client.SessionId)
 	var thisSession = p.SessionStore.getSession(client.SessionId)
 	if thisSession == nil || thisSession.PadId == "" {
 		p.SessionStore.removeSession(client.SessionId)
@@ -1517,7 +1525,12 @@ func (p *PadMessageHandler) HandleClientReadyMessage(ready ws.ClientReady, clien
 
 	// Spreadsheet documents take a separate path: SHEET_VARS instead of
 	// CLIENT_VARS, backed by the sheet document manager rather than the text
-	// changeset model. The /s/:pad client identifies itself via component.
+	// changeset model. The /s/:pad client identifies itself via component;
+	// presentations (/d/:pad) likewise get SLIDES_VARS.
+	if ready.Data.Component == DocumentTypeSlides {
+		p.HandleSlidesClientReady(ready, client, thisSession)
+		return
+	}
 	if ready.Data.Component == "sheet" {
 		p.HandleSheetClientReady(ready, client, thisSession)
 		return

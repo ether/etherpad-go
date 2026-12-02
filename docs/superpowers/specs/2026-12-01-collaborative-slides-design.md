@@ -144,10 +144,30 @@ PresentationML in Go: eine Folie pro Slide (versteckte als `show="0"`), Textfeld
 
 ---
 
-## 8. Umsetzungsschritte (je ein PR)
+## 8. KI-/MCP-Anbindung
+
+Präsentationen bekommen eigene Werkzeuge im MCP-Server (`lib/api/mcp`), mit denselben Rechten und Token-Scopes wie die Pad-Werkzeuge (Lesen: `pad:read`, Ändern: `pad:write`, Anlegen: `pad:create`):
+
+| Werkzeug | Wirkung |
+|----------|---------|
+| `list_pads` | listet auch Präsentationen (mit Typ), damit die KI sie findet |
+| `read_deck` | gibt die Präsentation im Git-Format zurück (`deck.yaml` + Markdown pro Folie, Notizen inklusive) — für ein Sprachmodell gut lesbar |
+| `create_deck` | legt eine Präsentation an, optional mit Titel und ersten Folien aus Markdown |
+| `add_slide` | fügt eine Folie mit Layout, Titel, Inhalt (Markdown) und Notizen ein |
+| `update_slide` | ändert Titel, Inhalt, Notizen oder Hintergrund einer Folie; Texte als Changeset-Diff, Formatierung und Autorschaft des Rests bleiben |
+| `move_slide` / `delete_slide` | Reihenfolge, Löschen |
+| `set_element` | verschiebt, skaliert, färbt ein Element |
+| `read_chat` / `send_chat` | funktionieren für Präsentationen wie für Pads |
+
+Alle Änderungen laufen als normale Ops über den Manager und werden an alle verbundenen Clients verteilt: Wer die Präsentation offen hat, sieht der KI live beim Bearbeiten zu, und alles landet im Verlauf. Die KI schreibt als eigener Autor (der Token-Inhaber), damit ihre Texte in der Autorfarbe erkennbar sind.
+
+---
+
+## 9. Umsetzungsschritte (je ein PR)
 
 1. **Modell + Ops + Transformation** (`lib/slides`) mit Konvergenztests, diese Spec.
 2. **Speicher + Echtzeit**: DB-Tabellen und Migration, Manager (Op-Log, Rebase, Cluster), Assets, WebSocket-Handler, Route `/d/:pad`, „Neue Präsentation" auf der Startseite.
 3. **Editor**.
 4. **Präsentieren + pptx-Export**.
 5. **Git-Format**: Export/Import, `etherpad-go slides pull/push`.
+6. **KI/MCP**: die Werkzeuge aus Abschnitt 8.

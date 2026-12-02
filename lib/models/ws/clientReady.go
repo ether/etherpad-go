@@ -25,6 +25,10 @@ type ClientReadyData struct {
 	// SheetOps is the sheet op version a sheet client understands (absent:
 	// a client from before filters and charts).
 	SheetOps int `json:"sheetOps,omitempty"`
+	// DeckEpoch is the epoch of the deck a reconnecting slides client
+	// holds (from SLIDES_VARS). Missed ops are only replayed onto the same
+	// epoch; without it the client gets the whole deck.
+	DeckEpoch *int `json:"deckEpoch,omitempty"`
 }
 
 type ClientReadyUserInfo struct {
