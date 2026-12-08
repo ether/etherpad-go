@@ -19,7 +19,7 @@ RUN templ generate
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -ldflags="-s -w" -o app .
 
 
-FROM alpine:3.24 AS busybox
+FROM alpine:3.25 AS busybox
 # The shell's tools for looking around the container (issue 413), on
 # purpose without network tools (wget, nc, ...).
 ARG SHELL_APPLETS="sh ls cat less head tail grep find vi env ps df du pwd echo test readlink id touch mkdir cp mv rm chmod"
