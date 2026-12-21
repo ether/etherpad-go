@@ -12,6 +12,7 @@ import {
   SimpleRangeValue,
 } from 'hyperformula';
 import { BondFunctionsPlugin, bondFunctionNames } from './bondFunctions';
+import { MoreFunctionsPlugin, moreFunctionNames } from './moreFunctions';
 
 // HyperFormula's interpreter types (ProcedureAst, InterpreterState,
 // InternalScalarValue) are not part of its public API, so plugin methods and
@@ -1028,7 +1029,7 @@ ExcelExtrasPlugin.aliases = {
 };
 
 const extraNames = [...Object.keys(ExcelExtrasPlugin.implementedFunctions), ...Object.keys(ExcelExtrasPlugin.aliases ?? {})];
-const names = [...extraNames, ...bondFunctionNames];
+const names = [...extraNames, ...bondFunctionNames, ...moreFunctionNames];
 
 let registered = false;
 
@@ -1044,6 +1045,7 @@ export function registerExcelFunctions(): void {
   registered = true;
   translate(ExcelExtrasPlugin, extraNames);
   translate(BondFunctionsPlugin, bondFunctionNames);
+  translate(MoreFunctionsPlugin, moreFunctionNames);
 }
 
 export const excelExtraFunctionNames = names;
