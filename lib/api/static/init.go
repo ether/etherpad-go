@@ -416,6 +416,14 @@ func Init(store *lib.InitStore) {
 		return pad2.HandleSheetOpen(ctx, store.RetrievedSettings)
 	})
 
+	store.C.Get("/d/:pad", func(ctx fiber.Ctx) error {
+		if handled, err := pad2.RedirectTrailingSlash(ctx); handled {
+			return err
+		}
+		padManager.EnsureAuthorTokenCookie(ctx, store.RetrievedSettings)
+		return pad2.HandleSlidesOpen(ctx, store.RetrievedSettings)
+	})
+
 	store.C.Get("/p/:pad/qr", func(ctx fiber.Ctx) error {
 		return pad2.HandlePadQr(ctx, store)
 	})
@@ -459,6 +467,7 @@ func Init(store *lib.InitStore) {
 		registerEmbeddedStatic(store.C, "/admin/assets", "assets/js/admin/assets", store.UiAssets)
 		registerEmbeddedStatic(store.C, "/js/timeslider/assets/", "assets/js/timeslider/assets", store.UiAssets)
 		registerEmbeddedStatic(store.C, "/js/sheet/assets/", "assets/js/sheet/assets", store.UiAssets)
+		registerEmbeddedStatic(store.C, "/js/slides/assets/", "assets/js/slides/assets", store.UiAssets)
 	} else {
 		store.C.Get("/js/*", func(c fiber.Ctx) error {
 			if devHMR == nil {

@@ -22,16 +22,17 @@ import (
 	"go.uber.org/zap"
 )
 
-// encodedPadRegex matches the encoded pad id in a "/p/<id>" or "/s/<id>"
-// request path. Spreadsheet ("/s/") pages share the pad authorization model, so
-// their pad id must be extracted here too — otherwise PadAuthorizations is never
-// populated for sheets and the authorize hook receives an empty PadId. Compiled
-// once (used on the per-request access hot path).
-var encodedPadRegex = regexp.MustCompile("^/[ps]/([^/]*)")
+// encodedPadRegex matches the encoded pad id in a "/p/<id>", "/s/<id>" or
+// "/d/<id>" request path. Spreadsheet ("/s/") and presentation ("/d/") pages
+// share the pad authorization model, so their pad id must be extracted here
+// too — otherwise PadAuthorizations is never populated for them and the
+// authorize hook receives an empty PadId. Compiled once (used on the
+// per-request access hot path).
+var encodedPadRegex = regexp.MustCompile("^/[psd]/([^/]*)")
 
-// extractEncodedPadId returns the still-encoded pad id from a "/p/<id>" or
-// "/s/<id>" request path, or "" when the path is neither (or has no id). The
-// caller is responsible for URL-unescaping the result.
+// extractEncodedPadId returns the still-encoded pad id from a "/p/<id>",
+// "/s/<id>" or "/d/<id>" request path, or "" when the path is none of these
+// (or has no id). The caller is responsible for URL-unescaping the result.
 func extractEncodedPadId(path string) string {
 	m := encodedPadRegex.FindStringSubmatch(path)
 	if len(m) < 2 || m[1] == "" {

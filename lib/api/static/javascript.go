@@ -34,6 +34,7 @@ var jsBundles = []jsBundle{
 	{"js/pad/assets/pad.js", []license{apache2, expat, bsd3}},
 	{"js/timeslider/assets/timeslider.js", []license{apache2, expat, bsd3}},
 	{"js/sheet/assets/sheet.js", []license{apache2, expat, bsd3, gpl3}},
+	{"js/slides/assets/slides.js", []license{apache2, expat, bsd3}},
 }
 
 var adminLicenses = []license{apache2, expat, isc}

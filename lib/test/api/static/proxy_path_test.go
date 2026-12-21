@@ -202,7 +202,7 @@ func testManifest(t *testing.T, ds testutils.TestDataStore) {
 func testPadTrailingSlash(t *testing.T, ds testutils.TestDataStore) {
 	store := ds.ToInitStore()
 	staticapi.Init(store)
-	for path, want := range map[string]string{"/p/SlashPad/": "../SlashPad", "/p/SlashPad/timeslider/": "../timeslider", "/s/SlashSheet/": "../SlashSheet", "/p/SlashPad/?x=1": "../SlashPad?x=1"} {
+	for path, want := range map[string]string{"/p/SlashPad/": "../SlashPad", "/p/SlashPad/timeslider/": "../timeslider", "/s/SlashSheet/": "../SlashSheet", "/d/SlashDeck/": "../SlashDeck", "/p/SlashPad/?x=1": "../SlashPad?x=1"} {
 		resp, err := store.C.Test(httptest.NewRequest("GET", path, nil))
 		require.NoError(t, err)
 		assert.Equal(t, 302, resp.StatusCode, path)

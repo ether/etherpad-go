@@ -1,0 +1,42 @@
+package slides
+
+// Page is the theme of the presentation editor: Theme is "etherpad-go" or
+// "colibris"; DarkMode lets it follow the system's dark mode; Style carries
+// a validated accent colour.
+type Page struct {
+	Theme    string
+	DarkMode bool
+	Style    string
+}
+
+// HTMLClass is the class list of <html>.
+func (p Page) HTMLClass() string {
+	c := ""
+	if p.Theme != "" {
+		c = "theme-" + p.Theme
+	}
+	if p.DarkMode {
+		if c != "" {
+			c += " "
+		}
+		c += "slides-dark-allowed"
+	}
+	return c
+}
+
+templ SlidesIndex(padName string, jsScript string, page Page) {
+	<!DOCTYPE html>
+	<html lang="en" class={ page.HTMLClass() } style={ page.Style }>
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+			<meta name="apple-mobile-web-app-capable" content="yes"/>
+			<meta name="mobile-web-app-capable" content="yes"/>
+			<title>{ padName } — Presentation</title>
+		</head>
+		<body>
+			<div id="slides-root" data-pad-name={ padName }></div>
+			<script type="module" src={ jsScript }></script>
+		</body>
+	</html>
+}

@@ -90,7 +90,7 @@ const renderRecent = (): void => {
     a.className = 'recent-item';
     a.href = `${doc.type}/${encodeURIComponent(doc.name)}`;
     const dot = document.createElement('span');
-    dot.className = doc.type === 's' ? 'recent-dot sheet' : 'recent-dot';
+    dot.className = doc.type === 's' ? 'recent-dot sheet' : doc.type === 'd' ? 'recent-dot slides' : 'recent-dot';
     const name = document.createElement('span');
     name.className = 'recent-name';
     name.textContent = doc.name;
@@ -203,6 +203,11 @@ const initWelcomeScreen = (): void => {
   const newSheetButton = byId<HTMLButtonElement>('newSheet');
   newSheetButton.addEventListener('click', () => {
     window.location.href = `s/${randomPadName()}`;
+  });
+
+  const newSlidesButton = byId<HTMLButtonElement>('newSlides');
+  newSlidesButton.addEventListener('click', () => {
+    window.location.href = `d/${randomPadName()}`;
   });
 
   renderHeader();

@@ -126,6 +126,9 @@ func testHeadBasics(t *testing.T, ds testutils.TestDataStore) {
 	assert.Contains(t, pad, `<meta name="robots" content="noindex, nofollow">`)
 	assert.Contains(t, page(t, ds, "/p/testpad/timeslider"), "<title>My Pads Timeslider</title>")
 	assert.NotContains(t, page(t, ds, "/"), "noindex", "the start page may be indexed")
+	deck := page(t, ds, "/d/talk")
+	assert.Contains(t, deck, `<div id="slides-root" data-pad-name="talk">`)
+	assert.Contains(t, deck, `src="../js/slides/assets/slides.js?v=`, "relative, so it works under a proxy prefix")
 	ts := page(t, ds, "/p/testpad/timeslider")
 	assert.NotContains(t, ts, "{translations[", "toolbar titles are translated, not template source")
 	assert.Contains(t, ts, `title="Settings"`)
@@ -135,7 +138,7 @@ func testHeadBasics(t *testing.T, ds testutils.TestDataStore) {
 func testJavascriptPage(t *testing.T, ds testutils.TestDataStore) {
 	html := page(t, ds, "/javascript")
 	assert.Contains(t, html, `<table id="jslicense-labels1">`)
-	for _, js := range []string{"js/pad/assets/pad.js", "js/timeslider/assets/timeslider.js", "js/welcome/assets/welcome.js", "js/sheet/assets/sheet.js"} {
+	for _, js := range []string{"js/pad/assets/pad.js", "js/timeslider/assets/timeslider.js", "js/welcome/assets/welcome.js", "js/sheet/assets/sheet.js", "js/slides/assets/slides.js"} {
 		assert.Contains(t, html, `href="`+js+`"`, "relative, so it works under a proxy prefix")
 	}
 	assert.Contains(t, html, `>GNU-GPL-3.0-only</a>`, "the sheet bundles HyperFormula")

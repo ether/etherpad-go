@@ -94,6 +94,11 @@ html, body { height: 100%; }
     box-shadow: 0 10px 24px -14px rgba(31, 157, 107, .55);
     transform: translateY(-2px);
 }
+.card-slides:hover {
+    border-color: #9b6cf0;
+    box-shadow: 0 10px 24px -14px rgba(155, 108, 240, .55);
+    transform: translateY(-2px);
+}
 .card-soon { background: #fbfcfd; border-style: dashed; border-color: #d7dee6; cursor: default; }
 .card-soon .card-title { color: #9aa5b2; }
 .card-soon .card-desc { color: #b2bcc7; }
@@ -191,6 +196,7 @@ html, body { height: 100%; }
 .recent-item:hover { background: #f0f3f7; }
 .recent-dot { width: 9px; height: 9px; flex: none; background: #4a6cf7; border-radius: 50%; }
 .recent-dot.sheet { background: #1f9d6b; border-radius: 2px; }
+.recent-dot.slides { background: #9b6cf0; border-radius: 2px; }
 .recent-name {
     flex: 1;
     font-size: 14px;
