@@ -205,3 +205,94 @@ describe('references', () => {
     expect(num('=AREAS(A1:B2)')).toBe(1);
   });
 });
+
+describe('limits and sizes', () => {
+  it('a pattern that would backtrack for ever answers at once', () => {
+    const t0 = Date.now();
+    expect(evalAt('=REGEXTEST(REPT("a",5000)&"!","^(a+)+$")')).toBe('false');
+    expect(evalAt('=REGEXREPLACE(REPT("a",5000)&"!","(a+)+$","x")')).toHaveLength(5001);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(evalAt('=REGEXTEST("ab","a(?=b)")')).toBe('#VALUE!'); // no lookahead
+  });
+
+  it('REGEXREPLACE fills in groups', () => {
+    expect(evalAt('=REGEXREPLACE("Doe, Jane","(\\w+), (\\w+)","$2 $1")')).toBe('Jane Doe');
+    expect(evalAt('=REGEXREPLACE("a1b2c3","[0-9]","#",-1)')).toBe('a1b2c#');
+    expect(evalAt('=REGEXREPLACE("a1","[0-9]","#",-5)')).toBe('a1');
+    expect(evalAt('=REGEXREPLACE("5","[0-9]","$$$0")')).toBe('$5');
+  });
+
+  it('refuses arrays that would fill the memory', () => {
+    e.setCell(30, 0, '10000');
+    for (const f of ['MUNIT(A31)', 'RANDARRAY(A31,A31)', 'WRAPROWS(A1:A4,A31*100)', 'WRAPCOLS(A1:A4,A31*100)']) {
+      expect(evalAt(`=${f}`), f).toBe('#NUM!');
+    }
+  });
+
+  it('BINOM.DIST.RANGE handles many trials', () => {
+    const t0 = Date.now();
+    expect(num('=BINOM.DIST.RANGE(100000,0.5,0,100000)')).toBeCloseTo(1, 8);
+    expect(num('=BINOM.DIST.RANGE(100000,0.5,50000)')).toBeCloseTo(0.002523126, 8);
+    expect(num('=BINOM.DIST.RANGE(5,0,0,3)')).toBe(1);
+    expect(num('=BINOM.DIST.RANGE(5,1,0,4)')).toBe(0);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
+  it('PROB refuses reversed limits', () => {
+    expect(evalAt('=PROB({1,2},{0.5,0.5},2,1)')).toBe('#NUM!');
+  });
+
+  it('actual/actual depreciation counts leap years', () => {
+    const f = (from: string, to: string): number => num(`=AMORLINC(1000,DATE(${from}),DATE(${to}),0,0,0.5,1)`);
+    expect(f('2020,3,1', '2020,7,1')).toBeCloseTo((122 / 366) * 500, 7);
+    expect(f('2021,3,1', '2021,7,1')).toBeCloseTo((122 / 365) * 500, 7);
+    expect(f('2019,11,1', '2020,2,1')).toBeCloseTo((92 / 365) * 500, 7);
+    expect(f('2019,11,1', '2020,3,1')).toBeCloseTo((121 / 366) * 500, 7);
+  });
+
+  it('LINEST stays exact for dates and tiny values', () => {
+    expect(Number(spill('=LINEST({1;3;5;7},{46000;46001;46002;46003})', 20, 20))).toBeCloseTo(2, 9);
+    expect(Number(spill('=LINEST({1;2;3},{0.000000001;0.000000002;0.000000003})', 20, 20)) / 1e9).toBeCloseTo(1, 9);
+    // Standard errors against the textbook formulas.
+    expect(Number(spill('=LINEST({1;2;4},{1;2;3},TRUE(),TRUE())', 21, 20))).toBeCloseTo(0.288675135, 8);
+    expect(Number(spill('=LINEST({1;2;4},{1;2;3},TRUE(),TRUE())', 21, 21))).toBeCloseTo(0.623609564, 8);
+    expect(evalAt('=LINEST({1;2;3},{5;5;5})')).toBe('#NUM!');
+  });
+
+  it('spills as far as the values in other cells say', () => {
+    e.setCell(31, 0, 'a,b,c');
+    e.setCell(32, 0, '2');
+    expect(spill('=TEXTSPLIT(A32,",")', 20, 22)).toBe('c');
+    expect(spill('=MUNIT(A33)', 21, 21)).toBe('1');
+    expect(spill('=WRAPROWS(A1:A4,A33)', 21, 21)).toBe('4');
+    expect(spill('=INDIRECT("R1C1:R2C2",FALSE())', 21, 21)).toBe('4');
+    expect(spill('=REGEXEXTRACT("ab","",1)', 22, 20)).toBe('');
+    expect(spill('=REGEXEXTRACT("abc","(a)(b)(c)()",2)', 20, 22)).toBe('c');
+  });
+
+  it('empty cells inside the used range do not block a spill', () => {
+    const wb = new FormulaEngine();
+    wb.setGrid([{ row: 0, col: 0, raw: '=SEQUENCE(2,2)' }, { row: 1, col: 0, raw: '' }, { row: 5, col: 5, raw: 'x' }]);
+    expect(wb.getValue(1, 1).value).toBe('4');
+  });
+
+  it('spills right when a workbook is loaded whole, and resizes', () => {
+    const wb = new FormulaEngine();
+    const load = (text: string): void =>
+      wb.setWorkbook(
+        [
+          { name: 'One', cells: [{ row: 0, col: 0, raw: '=TEXTSPLIT(B9,",")' }, { row: 1, col: 0, raw: '=INDIRECT("Two!A1:B1")' }, { row: 8, col: 1, raw: text }] },
+          { name: 'Two', cells: [{ row: 0, col: 0, raw: '7' }, { row: 0, col: 1, raw: '8' }] },
+        ],
+        'One',
+      );
+    load('a,b');
+    expect(wb.getValue(0, 1).value).toBe('b');
+    expect(wb.getValue(1, 1).value).toBe('8');
+    load('a,b,c,d');
+    expect(wb.getValue(0, 3).value).toBe('d');
+    load('a');
+    expect(wb.getValue(0, 0).value).toBe('a');
+    expect(wb.getValue(0, 1).value).toBe('');
+  });
+});

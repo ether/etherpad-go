@@ -11,6 +11,7 @@ import {
   FunctionPlugin,
   SimpleRangeValue,
 } from 'hyperformula';
+import { RE2JS } from 're2js';
 
 // HyperFormula's interpreter types are not public; see excelFunctions.ts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -184,11 +185,13 @@ const determinant = (m: number[][]): number => {
 
 const inverse = (m: number[][]): number[][] | null => {
   const n = m.length;
+  // A pivot counts as zero relative to the size of the entries.
+  const scale = m.reduce((acc, row) => row.reduce((b, v) => Math.max(b, Math.abs(v)), acc), 0);
   const a = m.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
   for (let c = 0; c < n; c++) {
     let p = c;
     for (let r = c + 1; r < n; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r;
-    if (Math.abs(a[p][c]) < 1e-14) return null;
+    if (Math.abs(a[p][c]) <= 1e-14 * scale) return null;
     [a[p], a[c]] = [a[c], a[p]];
     const d = a[c][c];
     for (let k = 0; k < 2 * n; k++) a[c][k] /= d;
@@ -238,23 +241,21 @@ const fit = (ys: number[], xs: number[][], withConst: boolean): Fit | CellError 
   const k = xs[0].length;
   const p = k + (withConst ? 1 : 0);
   if (n < p || n === 0) return numErr('Not enough data points.');
-  const row = (i: number): number[] => (withConst ? [1, ...xs[i]] : xs[i]);
-  // Normal equations; the matrices are tiny (a few x columns).
-  const xtx = Array.from({ length: p }, () => new Array<number>(p).fill(0));
-  const xty = new Array<number>(p).fill(0);
-  for (let i = 0; i < n; i++) {
-    const r = row(i);
-    for (let a = 0; a < p; a++) {
-      xty[a] += r[a] * ys[i];
-      for (let b = 0; b < p; b++) xtx[a][b] += r[a] * r[b];
-    }
-  }
+  // Normal equations on centred and scaled columns: dates or tiny values in
+  // x keep their precision that way.
+  const centre = Array.from({ length: k }, (_, j) => (withConst ? mean(xs.map((r) => r[j])) : 0));
+  const scale = centre.map((c, j) => Math.sqrt(sum(xs.map((r) => (r[j] - c) ** 2))));
+  if (scale.some((v) => v === 0)) return numErr('The x values are collinear.');
+  const z = xs.map((r) => r.map((x, j) => (x - centre[j]) / scale[j]));
+  const my = mean(ys);
+  const y0 = withConst ? my : 0;
+  const xtx = Array.from({ length: k }, (_, a) => Array.from({ length: k }, (_, b) => sum(z.map((r) => r[a] * r[b]))));
+  const xty = Array.from({ length: k }, (_, a) => sum(z.map((r, i) => r[a] * (ys[i] - y0))));
   const inv = inverse(xtx);
   if (inv === null) return numErr('The x values are collinear.');
-  const beta = inv.map((r) => r.reduce((acc, v, j) => acc + v * xty[j], 0));
-  const coef = withConst ? beta : [0, ...beta];
+  const slopes = inv.map((r, a) => sum(r.map((v, j) => v * xty[j])) / scale[a]);
+  const coef = [withConst ? my - sum(slopes.map((b, j) => b * centre[j])) : 0, ...slopes];
   const predict = (i: number): number => xs[i].reduce((acc, x, j) => acc + x * coef[j + 1], coef[0]);
-  const my = mean(ys);
   let ssresid = 0;
   let sstot = 0;
   for (let i = 0; i < n; i++) {
@@ -265,8 +266,10 @@ const fit = (ys: number[], xs: number[][], withConst: boolean): Fit | CellError 
   const ssreg = sstot - ssresid;
   const r2 = sstot === 0 ? 1 : ssreg / sstot;
   const sey = df > 0 ? Math.sqrt(ssresid / df) : 0;
-  const seBeta = inv.map((r, i) => (df > 0 ? Math.sqrt(Math.max(0, r[i]) * (ssresid / df)) : 0));
-  const se = withConst ? seBeta : [0, ...seBeta];
+  const s2 = df > 0 ? ssresid / df : 0;
+  const shift = centre.map((c, j) => c / scale[j]);
+  const se0 = withConst ? Math.sqrt(s2 * (1 / n + sum(shift.map((u, a) => u * sum(shift.map((v, b) => v * inv[a][b])))))) : 0;
+  const se = [se0, ...inv.map((r, a) => Math.sqrt(Math.max(0, r[a]) * s2) / scale[a])];
   const f = df > 0 && ssresid > 0 ? ssreg / k / (ssresid / df) : Number.POSITIVE_INFINITY;
   return { coef, se, r2, sey, f, df, ssreg, ssresid };
 };
@@ -491,25 +494,71 @@ const parseRef = (text: string, a1: boolean, here: { row: number; col: number })
   return { sheet, r0: Math.min(a[0], b[0]), c0: Math.min(a[1], b[1]), r1: Math.max(a[0], b[0]), c1: Math.max(a[1], b[1]) };
 };
 
-// The largest range INDIRECT reads: it is volatile, so it is read again after
-// every change.
-const MAX_INDIRECT_CELLS = 100_000;
+// The largest array a function here reads or returns. Formulas are evaluated
+// synchronously in every reader's browser, so one must not be able to fill
+// the tab's memory.
+const MAX_ARRAY_CELLS = 100_000;
+const tooLarge = (rows: number, cols: number): CellError | undefined =>
+  rows * cols > MAX_ARRAY_CELLS ? numErr('The array is too large.') : undefined;
+
+// --- regular expressions -----------------------------------------------------------
+
+// Patterns come from the workbook, so they run on RE2, which matches in
+// linear time: JavaScript's own RegExp can be made to backtrack for ever.
+// RE2 has no lookaround and no backreferences; such patterns are #VALUE!.
+interface Match {
+  start: number;
+  end: number;
+  groups: Array<string | null>;
+}
+
+const compileRegex = (pattern: string, caseSensitivity: number): RE2JS | CellError => {
+  try {
+    return RE2JS.compile(pattern, caseSensitivity === 1 ? RE2JS.CASE_INSENSITIVE : 0);
+  } catch {
+    return valErr('Invalid regular expression.');
+  }
+};
+
+const matches = (re: RE2JS, text: string, limit = Infinity): Match[] => {
+  const m = re.matcher(text);
+  const out: Match[] = [];
+  while (out.length < limit && m.find()) {
+    out.push({
+      start: m.start(),
+      end: m.end(),
+      groups: Array.from({ length: m.groupCount() + 1 }, (_, i) => m.group(i)),
+    });
+  }
+  return out;
+};
+
+// expand fills $1, ${1} and $0 of a replacement with a match's groups; $$ is
+// a dollar sign.
+const expand = (replacement: string, m: Match): string =>
+  replacement.replace(/\$(?:\$|(\d{1,2})|\{(\d{1,2})\})/g, (whole, a?: string, b?: string) => {
+    if (whole === '$$') return '$';
+    const n = Number(a ?? b);
+    return n < m.groups.length ? m.groups[n] ?? '' : whole;
+  });
+
+// --- binomial distribution ---------------------------------------------------------
+
+const LN_FACT: number[] = [0];
+for (let i = 1; i < 256; i++) LN_FACT.push(LN_FACT[i - 1] + Math.log(i));
+// lnFact is ln(n!): a table, then Stirling's series.
+const lnFact = (n: number): number =>
+  n < LN_FACT.length
+    ? LN_FACT[n]
+    : (n + 0.5) * Math.log(n) - n + 0.5 * Math.log(2 * Math.PI) + 1 / (12 * n) - 1 / (360 * n ** 3) + 1 / (1260 * n ** 5);
 
 export class MoreFunctionsPlugin extends FunctionPlugin {
   // --- text -----------------------------------------------------------------------
 
-  private regex(pattern: string, caseSensitivity: number, global: boolean): RegExp | CellError {
-    try {
-      return new RegExp(pattern, `${global ? 'g' : ''}${caseSensitivity === 1 ? 'i' : ''}u`);
-    } catch {
-      return valErr('Invalid regular expression.');
-    }
-  }
-
   regextest(ast: Val, state: Val): Val {
     return this.runFunction(ast.args, state, this.metadata('REGEXTEST'), (text: string, pattern: string, cs: number) => {
-      const re = this.regex(pattern, cs, false);
-      return re instanceof CellError ? re : re.test(text);
+      const re = compileRegex(pattern, cs);
+      return re instanceof CellError ? re : matches(re, text, 1).length > 0;
     });
   }
 
@@ -519,17 +568,15 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
       state,
       this.metadata('REGEXEXTRACT'),
       (text: string, pattern: string, mode: number, cs: number) => {
-        const re = this.regex(pattern, cs, mode === 1);
+        if (mode !== 0 && mode !== 1 && mode !== 2) return valErr('return_mode must be 0, 1 or 2.');
+        const re = compileRegex(pattern, cs);
         if (re instanceof CellError) return re;
-        if (mode === 1) {
-          const all = [...text.matchAll(re)].map((m) => [m[0]]);
-          return all.length === 0 ? na('No match.') : toArray(all);
-        }
-        const m = re.exec(text);
-        if (m === null) return na('No match.');
-        if (mode === 2) return m.length > 1 ? toArray([m.slice(1).map((g) => g ?? '')]) : na('No capture groups.');
-        if (mode !== 0) return valErr('return_mode must be 0, 1 or 2.');
-        return m[0];
+        const found = matches(re, text, mode === 1 ? MAX_ARRAY_CELLS : 1);
+        if (found.length === 0) return na('No match.');
+        if (mode === 1) return toArray(found.map((m) => [m.groups[0] ?? '']));
+        if (mode === 0) return found[0].groups[0] ?? '';
+        const groups = found[0].groups.slice(1);
+        return groups.length > 0 ? toArray([groups.map((g) => g ?? '')]) : na('No capture groups.');
       },
     );
   }
@@ -540,15 +587,19 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
       state,
       this.metadata('REGEXREPLACE'),
       (text: string, pattern: string, replacement: string, occurrence: number, cs: number) => {
-        const re = this.regex(pattern, cs, true);
+        const re = compileRegex(pattern, cs);
         if (re instanceof CellError) return re;
         const n = Math.trunc(occurrence);
-        if (n === 0) return text.replace(re, replacement);
-        const hits = [...text.matchAll(re)];
-        const hit = n > 0 ? hits[n - 1] : hits[hits.length + n];
-        if (hit === undefined || hit.index === undefined) return text;
-        const one = new RegExp(re.source, re.flags.replace('g', ''));
-        return text.slice(0, hit.index) + hit[0].replace(one, replacement) + text.slice(hit.index + hit[0].length);
+        const all = matches(re, text);
+        const chosen = n === 0 ? all : all.slice(n > 0 ? n - 1 : all.length + n).slice(0, 1);
+        if (n < 0 && all.length + n < 0) return text;
+        let out = '';
+        let at = 0;
+        for (const m of chosen) {
+          out += text.slice(at, m.start) + expand(replacement, m);
+          at = m.end;
+        }
+        return out + text.slice(at);
       },
     );
   }
@@ -580,6 +631,8 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
           return ignoreEmpty ? cells.filter((c) => c !== '') : cells;
         });
         const width = Math.max(1, ...table.map((r) => r.length));
+        const large = tooLarge(table.length, width);
+        if (large) return large;
         const filler = padWith === undefined ? na() : raw(padWith);
         return toArray(table.map((r) => (r.length < width ? [...r, ...new Array(width - r.length).fill(filler)] : r)));
       },
@@ -746,6 +799,8 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
     return this.runFunction(ast.args, state, this.metadata('MUNIT'), (n: number) => {
       const size = Math.trunc(n);
       if (size < 1) return valErr('The size must be at least 1.');
+      const large = tooLarge(size, size);
+      if (large) return large;
       return toArray(Array.from({ length: size }, (_, i) => Array.from({ length: size }, (_, j) => (i === j ? 1 : 0))));
     });
   }
@@ -805,9 +860,9 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
         case 3:
           return values.filter((v) => !isBlank(v)).length;
         case 4:
-          return xs.length ? Math.max(...xs) : 0;
+          return xs.length ? xs.reduce((a, b) => Math.max(a, b)) : 0;
         case 5:
-          return xs.length ? Math.min(...xs) : 0;
+          return xs.length ? xs.reduce((a, b) => Math.min(a, b)) : 0;
         case 6:
           return xs.reduce((a, b) => a * b, xs.length ? 1 : 0);
         case 7:
@@ -911,6 +966,7 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
         if (nums(ps).some((p) => p < 0 || p > 1)) return numErr('Probabilities must be between 0 and 1.');
         if (Math.abs(sum(nums(ps)) - 1) > 1e-9) return numErr('Probabilities must add up to 1.');
         const hi = upper ?? lower;
+        if (hi < lower) return numErr('The upper limit is below the lower limit.');
         let total = 0;
         xs.forEach((x, i) => {
           if (typeof x === 'number' && typeof ps[i] === 'number' && x >= lower && x <= hi) total += ps[i];
@@ -930,20 +986,20 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
         const a = Math.trunc(s);
         const b = s2 === undefined ? a : Math.trunc(s2);
         if (n < 0 || p < 0 || p > 1 || a < 0 || a > n || b < a || b > n) return numErr();
-        // Sum the probabilities in log space to stay finite for large n.
-        const lnFact = (k: number): number => {
-          let acc = 0;
-          for (let i = 2; i <= k; i++) acc += Math.log(i);
-          return acc;
-        };
-        const lnN = lnFact(n);
+        if (p === 0) return a === 0 ? 1 : 0;
+        if (p === 1) return b === n ? 1 : 0;
+        // Each term comes from logarithms, so it stays finite for large n;
+        // terms far from the mean are zero in double precision.
+        const reach = 40 * Math.sqrt(n * p * (1 - p)) + 800;
+        const from = Math.max(a, Math.floor(n * p - reach));
+        const to = Math.min(b, Math.ceil(n * p + reach));
+        if (to - from > 1e7) return numErr('Too many trials.');
+        const base = lnFact(n);
+        const lp = Math.log(p);
+        const lq = Math.log1p(-p);
         let total = 0;
-        for (let k = a; k <= b; k++) {
-          if (p === 0) total += k === 0 ? 1 : 0;
-          else if (p === 1) total += k === n ? 1 : 0;
-          else total += Math.exp(lnN - lnFact(k) - lnFact(n - k) + k * Math.log(p) + (n - k) * Math.log(1 - p));
-        }
-        return total;
+        for (let k = from; k <= to; k++) total += Math.exp(base - lnFact(k) - lnFact(n - k) + k * lp + (n - k) * lq);
+        return Math.min(total, 1);
       },
     );
   }
@@ -1084,8 +1140,24 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
         const dd2 = d2.day === 31 && dd1 >= 30 ? 30 : d2.day;
         return ((d2.year - d1.year) * 360 + (d2.month - d1.month) * 30 + (dd2 - dd1)) / 360;
       }
-      case 1:
-        return days / 365.25;
+      case 1: {
+        // Actual days over the actual length of the year, as Excel counts
+        // it: within a year 366 if a 29 February is covered (or the year is
+        // a leap year), over several years their average length.
+        const d1 = this.dateTimeHelper.numberToSimpleDate(start);
+        const d2 = this.dateTimeHelper.numberToSimpleDate(end);
+        const leap = (y: number): boolean => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+        if (d1.year === d2.year) return days / (leap(d1.year) ? 366 : 365);
+        const withinYear =
+          d2.year === d1.year + 1 && (d2.month < d1.month || (d2.month === d1.month && d2.day <= d1.day));
+        if (withinYear) {
+          const feb29 = (leap(d1.year) && d1.month <= 2) || (leap(d2.year) && (d2.month > 2 || (d2.month === 2 && d2.day === 29)));
+          return days / (feb29 ? 366 : 365);
+        }
+        let total = 0;
+        for (let y = d1.year; y <= d2.year; y++) total += leap(y) ? 366 : 365;
+        return days / (total / (d2.year - d1.year + 1));
+      }
       case 3:
         return days / 365;
       default:
@@ -1186,6 +1258,8 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
       const items = g.flat();
       const w = Math.trunc(count);
       if (w < 1) return numErr('wrap_count must be at least 1.');
+      const large = tooLarge(Math.ceil(items.length / w), w);
+      if (large) return large;
       const filler = padWith === undefined ? na() : raw(padWith);
       const chunks: Val[][] = [];
       for (let i = 0; i < items.length; i += w) {
@@ -1215,6 +1289,8 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
         const r = Math.trunc(rows);
         const c = Math.trunc(cols);
         if (r < 1 || c < 1) return valErr('rows and columns must be at least 1.');
+        const large = tooLarge(r, c);
+        if (large) return large;
         if (hi < lo) return valErr('max must not be less than min.');
         if (whole && Math.ceil(lo) > Math.floor(hi)) return valErr('No whole number between min and max.');
         const next = (): number =>
@@ -1262,7 +1338,7 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
         sheet = id;
       }
       const cells = (ref.r1 - ref.r0 + 1) * (ref.c1 - ref.c0 + 1);
-      if (cells > MAX_INDIRECT_CELLS) return refErr('The range is too large.');
+      if (cells > MAX_ARRAY_CELLS) return refErr('The range is too large.');
       const read = (row: number, col: number): Val => {
         const v = this.dependencyGraph.getScalarValue({ sheet, row, col });
         return v instanceof CellError ? v : raw(v);
@@ -1294,19 +1370,9 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
     return ast.args.map((a: Val) => this.arraySizeForAst(a, state));
   }
 
-  private literal(ast: Val, i: number): number | undefined {
-    const a = ast.args[i];
-    return a !== undefined && a.type === 'NUMBER' ? a.value : undefined;
-  }
-
   firstArgSize(ast: Val, state: Val): ArraySize {
     const s = this.sizes(ast, state)[0];
     return s ?? ArraySize.error();
-  }
-
-  munitSize(ast: Val): ArraySize {
-    const n = this.literal(ast, 0);
-    return n === undefined || n < 1 ? ArraySize.scalar() : new ArraySize(Math.trunc(n), Math.trunc(n));
   }
 
   regressionSize(ast: Val, state: Val): ArraySize {
@@ -1326,57 +1392,18 @@ export class MoreFunctionsPlugin extends FunctionPlugin {
     return target ?? ArraySize.error();
   }
 
-  textsplitSize(ast: Val): ArraySize {
-    // The pieces are only known after splitting; literal text can be split
-    // here, otherwise one cell spills.
-    const t = ast.args[0];
-    if (t?.type !== 'STRING') return ArraySize.scalar();
-    const lit = (i: number): string | undefined => (ast.args[i]?.type === 'STRING' ? ast.args[i].value : undefined);
-    const col = lit(1);
-    const row = lit(2);
-    const rows = row ? t.value.split(row) : [t.value];
-    const width = Math.max(1, ...rows.map((r: string) => (col ? r.split(col).length : 1)));
-    return new ArraySize(width, rows.length);
-  }
-
-  regexextractSize(ast: Val, state: Val): ArraySize {
-    // all matches (mode 1) spill down, capture groups (mode 2) across; their
-    // count is bounded by the text's length.
-    const mode = this.literal(ast, 2);
-    const t = ast.args[0];
-    const len = t?.type === 'STRING' ? Math.max(1, t.value.length) : 1;
-    if (mode === 1) return new ArraySize(1, len);
-    if (mode === 2) return new ArraySize(Math.min(len, 50), 1);
-    void state;
-    return ArraySize.scalar();
-  }
-
-  wrapRowsSize(ast: Val, state: Val): ArraySize {
-    const s = this.sizes(ast, state)[0];
-    const w = this.literal(ast, 1);
-    if (s === undefined || w === undefined || w < 1) return ArraySize.scalar();
-    return new ArraySize(Math.trunc(w), Math.ceil((s.width * s.height) / Math.trunc(w)));
-  }
-
-  wrapColsSize(ast: Val, state: Val): ArraySize {
-    const s = this.sizes(ast, state)[0];
-    const w = this.literal(ast, 1);
-    if (s === undefined || w === undefined || w < 1) return ArraySize.scalar();
-    return new ArraySize(Math.ceil((s.width * s.height) / Math.trunc(w)), Math.trunc(w));
-  }
-
-  randarraySize(ast: Val): ArraySize {
-    const r = this.literal(ast, 0) ?? 1;
-    const c = this.literal(ast, 1) ?? 1;
-    return r < 1 || c < 1 ? ArraySize.scalar() : new ArraySize(Math.trunc(c), Math.trunc(r));
-  }
-
-  indirectSize(ast: Val, state: Val): ArraySize {
-    const t = ast.args[0];
-    if (t?.type !== 'STRING') return ArraySize.scalar();
-    const ref = parseRef(t.value, true, { row: state.formulaAddress?.row ?? 0, col: state.formulaAddress?.col ?? 0 });
-    if (ref === null) return ArraySize.scalar();
-    return new ArraySize(ref.c1 - ref.c0 + 1, ref.r1 - ref.r0 + 1);
+  // resultSize is for functions whose result is as large as their arguments'
+  // values say (TEXTSPLIT(A1,","), MUNIT(B1), INDIRECT(C1)): it computes the
+  // result and measures it. When the values are not there yet, because the
+  // sheet is still loading, that is one cell; FormulaEngine enters these
+  // formulas (DYNAMIC_SIZE_FORMULA) again once they are.
+  resultSize(ast: Val, state: Val): ArraySize {
+    try {
+      const v = this.evaluateAst(ast, state);
+      return v instanceof SimpleRangeValue ? new ArraySize(v.width(), v.height()) : ArraySize.scalar();
+    } catch {
+      return ArraySize.scalar();
+    }
   }
 }
 
@@ -1400,7 +1427,7 @@ MoreFunctionsPlugin.implementedFunctions = {
       { argumentType: T.NUMBER, defaultValue: 0 },
       { argumentType: T.NUMBER, defaultValue: 0 },
     ],
-    sizeOfResultArrayMethod: 'regexextractSize',
+    sizeOfResultArrayMethod: 'resultSize',
   },
   REGEXREPLACE: {
     method: 'regexreplace',
@@ -1422,7 +1449,7 @@ MoreFunctionsPlugin.implementedFunctions = {
       { argumentType: T.NUMBER, defaultValue: 0 },
       { argumentType: T.SCALAR, ...optional },
     ],
-    sizeOfResultArrayMethod: 'textsplitSize',
+    sizeOfResultArrayMethod: 'resultSize',
     ...arrayResult,
   },
   VALUETOTEXT: { method: 'valuetotext', parameters: [{ argumentType: T.SCALAR }, { argumentType: T.NUMBER, defaultValue: 0 }] },
@@ -1451,7 +1478,7 @@ MoreFunctionsPlugin.implementedFunctions = {
   'ERFC.PRECISE': { method: 'erfcprecise', parameters: [num] },
   MDETERM: { method: 'mdeterm', parameters: [rangeArg], ...arrayResult },
   MINVERSE: { method: 'minverse', parameters: [rangeArg], sizeOfResultArrayMethod: 'firstArgSize', ...arrayResult },
-  MUNIT: { method: 'munit', parameters: [num], sizeOfResultArrayMethod: 'munitSize', ...arrayResult },
+  MUNIT: { method: 'munit', parameters: [num], sizeOfResultArrayMethod: 'resultSize', ...arrayResult },
   PERCENTOF: { method: 'percentof', parameters: [anyArg, anyArg], ...arrayResult },
   GESTEP: { method: 'gestep', parameters: [num, { argumentType: T.NUMBER, defaultValue: 0 }] },
   AGGREGATE: {
@@ -1515,13 +1542,13 @@ MoreFunctionsPlugin.implementedFunctions = {
   WRAPROWS: {
     method: 'wraprows',
     parameters: [anyArg, num, { argumentType: T.SCALAR, ...optional }],
-    sizeOfResultArrayMethod: 'wrapRowsSize',
+    sizeOfResultArrayMethod: 'resultSize',
     ...arrayResult,
   },
   WRAPCOLS: {
     method: 'wrapcols',
     parameters: [anyArg, num, { argumentType: T.SCALAR, ...optional }],
-    sizeOfResultArrayMethod: 'wrapColsSize',
+    sizeOfResultArrayMethod: 'resultSize',
     ...arrayResult,
   },
   RANDARRAY: {
@@ -1533,7 +1560,7 @@ MoreFunctionsPlugin.implementedFunctions = {
       { argumentType: T.NUMBER, defaultValue: 1 },
       { argumentType: T.BOOLEAN, defaultValue: false },
     ],
-    sizeOfResultArrayMethod: 'randarraySize',
+    sizeOfResultArrayMethod: 'resultSize',
     isVolatile: true,
     ...arrayResult,
   },
@@ -1546,7 +1573,7 @@ MoreFunctionsPlugin.implementedFunctions = {
   INDIRECT: {
     method: 'indirect',
     parameters: [{ argumentType: T.STRING }, { argumentType: T.BOOLEAN, defaultValue: true }],
-    sizeOfResultArrayMethod: 'indirectSize',
+    sizeOfResultArrayMethod: 'resultSize',
     isVolatile: true,
     ...arrayResult,
   },
@@ -1562,3 +1589,12 @@ export const moreFunctionNames = [
   ...Object.keys(MoreFunctionsPlugin.implementedFunctions),
   ...Object.keys(MoreFunctionsPlugin.aliases ?? {}),
 ];
+
+// DYNAMIC_SIZE_FORMULA matches formulas whose spill size depends on values.
+export const DYNAMIC_SIZE_FORMULA = new RegExp(
+  `^\\s*=.*\\b(${Object.entries(MoreFunctionsPlugin.implementedFunctions)
+    .filter(([, f]) => f.sizeOfResultArrayMethod === 'resultSize')
+    .map(([name]) => name)
+    .join('|')})\\s*\\(`,
+  'is',
+);
