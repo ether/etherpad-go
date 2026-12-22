@@ -54,6 +54,15 @@ describe('convertChangeset', () => {
     }
   });
 
+  it('writing or deleting beside a similar character leaves that one alone', () => {
+    for (const [from, to] of [['😀\n', '😁😀\n'], ['x😀y\n', 'x😁a😀y\n'], ['😁😀\n', '😀\n'], ['x😁a😀y\n', 'x😀y\n'], ['😀😀\n', '😀😀😀\n']]) {
+      const wire = convertChangeset(diff(from, to), from, 'points');
+      expect(applyWire(wire, from), `${from} -> ${to}`).toBe(to);
+      const kinds = [...deserializeOps(unpack(wire).ops)].map((op) => op.opcode).filter((o) => o !== '=');
+      expect(kinds, `${from} -> ${to}`).toHaveLength(1); // only an insert, or only a deletion
+    }
+  });
+
   it('random edits and compositions arrive as they were made', () => {
     const rnd = generator(5);
     for (let i = 0; i < 3000; i++) {

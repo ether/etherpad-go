@@ -57,11 +57,56 @@ export function convertText(t: AText, to: LengthUnit): AText {
   return { text: t.text, attribs: convertOps(t.attribs, { doc: t.text, bank: null }, to) };
 }
 
+// cutsCharacter: some op starts or ends in the middle of a character.
+function cutsCharacter(ops: Op[], before: string, bank: string): boolean {
+  let doc = 0;
+  let ins = 0;
+  for (const op of ops) {
+    if (op.opcode === '+') {
+      ins += op.chars;
+      if (splitsPair(bank, ins) || isLow(bank[ins - op.chars]) || isHigh(bank[ins - 1])) return true;
+    } else {
+      doc += op.chars;
+      if (splitsPair(before, doc)) return true;
+    }
+  }
+  return false;
+}
+
+// aroundCharacters moves single inserts and deletions that begin and end in
+// the middle of a character one unit to the left, where that comes to the
+// same text. Writing 😁 before 😀 looks to the editor like an insert after
+// the half they share; the 😀, its formats and its author are to stay.
+function aroundCharacters(ops: Op[], before: string, bank: string): { ops: Op[]; bank: string } {
+  let doc = 0;
+  let ins = 0;
+  ops.forEach((op, i) => {
+    const start = op.opcode === '+' ? ins : doc;
+    if (op.opcode === '+') ins += op.chars;
+    else doc += op.chars;
+    const prev = ops[i - 1];
+    const next = ops[i + 1];
+    if (op.opcode === '=' || prev?.opcode !== '=' || (next && next.opcode !== '=')) return;
+    const from = op.opcode === '+' ? doc : start;
+    const half = before[from - 1];
+    if (!splitsPair(before, from) || (op.opcode === '+' ? bank[ins - 1] : before[doc - 1]) !== half) return;
+    if (op.opcode === '+') bank = bank.slice(0, start) + half + bank.slice(start, ins - 1) + bank.slice(ins);
+    prev.chars--;
+    if (next) next.chars++;
+    // The next op starts one unit earlier; its end stays.
+    doc--;
+  });
+  return { ops: ops.filter((op) => op.chars > 0), bank };
+}
+
 // wholeCharacters makes a changeset that cuts characters in half - the editor
 // compares texts unit by unit, and two emoji often share their first half -
 // replace them whole.
 function wholeCharacters(cs: string, before: string): string {
   const u = unpack(cs);
+  const all = [...deserializeOps(u.ops)];
+  if (!cutsCharacter(all, before, u.charBank)) return cs;
+  const moved = aroundCharacters(all, before, u.charBank);
   interface Piece {
     op: Op;
     text: string; // of an insert
@@ -82,10 +127,9 @@ function wholeCharacters(cs: string, before: string): string {
   };
   let doc = 0;
   let bank = 0;
-  let cut = false;
-  for (const op of deserializeOps(u.ops)) {
+  for (const op of moved.ops) {
     if (op.opcode === '+') {
-      push('+', op, u.charBank.slice(bank, bank + op.chars));
+      push('+', op, moved.bank.slice(bank, bank + op.chars));
       bank += op.chars;
       continue;
     }
@@ -98,29 +142,17 @@ function wholeCharacters(cs: string, before: string): string {
     }
     if (splitsPair(before, from)) {
       replaceHalf(op, before[from++]);
-      cut = true;
     }
     const tail = to > from && splitsPair(before, to) ? before[--to] : '';
     push('=', op, before.slice(from, to));
     if (tail) {
       replaceHalf(op, tail);
-      cut = true;
     }
-  }
-  let bankSplit = false;
-  let at = 0;
-  for (const p of pieces) {
-    if (p.op.opcode !== '+' || p.kept) continue;
-    at += p.text.length;
-    if (splitsPair(u.charBank, at)) bankSplit = true;
   }
   if (splitsPair(before, doc)) {
     // The rest, which the ops leave out, is kept too.
     replaceHalf(new Op('='), before[doc]);
-    cut = true;
   }
-  if (!cut && !bankSplit) return cs;
-
   // A character must come from one insert: put its halves together, in the
   // one that is really new text.
   const inserts = pieces.filter((p) => p.op.opcode === '+');
