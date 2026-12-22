@@ -5,6 +5,7 @@
 // edit becomes a changeset, see text.ts). Every change is an op sent through
 // SlidesCollabClient.
 import * as socketio from '../socketio';
+import { unpack } from '../Changeset';
 import padutils, { Cookies } from '../pad_utils';
 import {
   Deck,
@@ -88,6 +89,11 @@ const newId = (): string => {
 
 const MIN_SIZE = 8;
 const MAX_TEXT = 100_000;
+// tooLong: the edit makes a text longer than the server takes.
+const tooLong = (changeset: string): boolean => {
+  const { oldLen, newLen } = unpack(changeset);
+  return newLen > MAX_TEXT && newLen > oldLen;
+};
 const round = (v: number): number => Math.round(v * 10) / 10;
 
 export function startSlidesEditor(root: HTMLElement): void {
@@ -444,8 +450,7 @@ export function startSlidesEditor(root: HTMLElement): void {
       pool: () => deck()!.pool,
       author: me,
       commit: (changeset) => {
-        const t = deck()?.textOf(slideId, id);
-        if (t && t.text.length + changeset.length > MAX_TEXT) {
+        if (tooLong(changeset)) {
           flash('This text is too long.');
           editor?.sync();
           return;
@@ -482,13 +487,12 @@ export function startSlidesEditor(root: HTMLElement): void {
     const d = deck();
     const target = d?.textOf(currentSlide, undefined);
     if (!d || !target) return;
-    const next = notes.value;
-    if (next.length >= MAX_TEXT) {
+    const cs = editChangeset(target, notes.value, me, d.pool);
+    if (cs && tooLong(cs)) {
       flash('This text is too long.');
       notes.value = notesText;
       return;
     }
-    const cs = editChangeset(target, next, me, d.pool);
     if (cs) local({ type: 'text', slide: currentSlide, changeset: cs });
     notesText = boxText(deck()?.textOf(currentSlide, undefined));
   }
@@ -1034,7 +1038,7 @@ export function startSlidesEditor(root: HTMLElement): void {
   function init(data: SlidesVarsData): void {
     const deckObj = Deck.fromData(data.deck);
     // Edits the server had not confirmed when it started the deck over.
-    const carried = collab?.unconfirmed() ?? [];
+    const carried = collab?.unconfirmed();
     collab?.disconnected();
     stopEditing();
     collab = new SlidesCollabClient(deckObj, data.head, data.epoch, transport, data.userId);
@@ -1049,7 +1053,7 @@ export function startSlidesEditor(root: HTMLElement): void {
     if (!currentSlide || !deckObj.slideById(currentSlide)) currentSlide = deckObj.slides[0]?.id ?? '';
     renderAll();
     collab.onChange = (remote) => renderAll(!remote);
-    if (carried.length > 0 && !readOnly) {
+    if (carried && carried.ops.length > 0 && !readOnly) {
       const lost = collab.requeue(carried);
       if (lost > 0) flash(`The presentation was replaced on the server; ${lost} of your last changes no longer fit.`);
     }
@@ -1079,6 +1083,9 @@ export function startSlidesEditor(root: HTMLElement): void {
   socket.on('reconnect', () => sendClientReady(true));
   socket.on('disconnect', () => {
     collab?.disconnected();
+    // Who is still there, they say themselves once this client is back.
+    others.clear();
+    renderAll();
     connEl.textContent = 'Reconnecting… your changes are kept.';
   });
   socket.on('reconnect_failed', () => {
@@ -1125,6 +1132,11 @@ export function startSlidesEditor(root: HTMLElement): void {
         connEl.textContent = 'Saved';
         collab?.resume();
         if (collab?.hasPending()) connEl.textContent = 'Saving…';
+        sendPresence();
+        break;
+      case 'USER_NEWINFO':
+        // Someone came (back): tell them where this client is.
+        sendPresence();
         break;
       case 'SLIDES_PRESENCE': {
         const p = d as Presence;

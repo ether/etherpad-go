@@ -73,7 +73,13 @@ test.describe('Presentation editor', () => {
     await expect(textOf(other, 'title')).toContainText('start');
     await page.keyboard.press('Control+Shift+z');
     await expect(textOf(other, 'title')).toHaveText('start middle end');
+    // Who joins later sees where the others are, until they leave.
+    const third = await (await browser.newContext()).newPage();
+    await open(third, id);
+    await expect(third.locator('.sl-dot')).toHaveCount(2);
     await other.context().close();
+    await expect(third.locator('.sl-dot')).toHaveCount(1);
+    await third.context().close();
   });
 
   test('shapes are added, moved, resized, rotated, undone and seen by others', async ({ page, browser }) => {

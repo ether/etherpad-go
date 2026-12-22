@@ -4,42 +4,14 @@
 // time; remote ops arrive already rebased by the server, and the pending ops
 // are rebased past them here the way the server rebases (transform below),
 // so `server` stays a faithful copy and every client converges.
-import { compose, follow } from '../Changeset';
+import { compose } from '../Changeset';
 import { Deck, cloneElement, cloneSlide, internOp, withPool, type Op } from './model';
-import { convertChangeset, convertText } from './text';
+import { RemotePass, sameText } from './rebase';
+import { boxText, convertChangeset, convertText, editChangeset } from './text';
 import { invertOp } from './undo';
 
 export interface SlidesTransport {
   send(op: Op): void;
-}
-
-// transform rebases a pending op past a remote one (lib/slides/transform.go):
-// structure needs nothing (ordered, last writer wins, indexes clamped); a
-// text op loses its target with its slide or element, and two text ops on
-// the same text merge with follow.
-export function transform(op: Op, applied: Op, deck: Deck): Op {
-  if (op.noop || applied.noop || op.type !== 'text') return op;
-  switch (applied.type) {
-    case 'deleteSlide':
-      return applied.slide === op.slide ? { ...op, noop: true } : op;
-    case 'deleteElement':
-      return op.element && applied.slide === op.slide && applied.element === op.element ? { ...op, noop: true } : op;
-    // Someone brought the box (or slide) back while this client did too:
-    // theirs was first and has another text than the one op was made for.
-    case 'addSlide':
-      return applied.slide === op.slide ? { ...op, noop: true } : op;
-    case 'addElement':
-      return applied.slide === op.slide && applied.element === op.element ? { ...op, noop: true } : op;
-    case 'text':
-      if (applied.slide !== op.slide || (applied.element ?? '') !== (op.element ?? '')) return op;
-      try {
-        return { ...op, changeset: follow(applied.changeset!, op.changeset!, false, deck.pool) };
-      } catch {
-        return { ...op, noop: true };
-      }
-    default:
-      return op;
-  }
 }
 
 // convertOp converts the text lengths of an op between this client's (UTF-16
@@ -62,12 +34,14 @@ export function convertOp(op: Op, deck: Deck, to: 'points' | 'units'): Op {
   return out;
 }
 
-const sameText = (a: Op, b: Op): boolean =>
-  a.type === 'text' && b.type === 'text' && a.slide === b.slide && (a.element ?? '') === (b.element ?? '');
-
 const RESEND_MS = 10_000; // an op without an answer goes out again after this
 const TYPING_MS = 1000; // keystrokes closer together are undone together
 const MAX_HISTORY = 200;
+
+export interface Unconfirmed {
+  ops: Op[];
+  base: Deck;
+}
 
 export class SlidesCollabClient {
   rev: number;
@@ -108,39 +82,55 @@ export class SlidesCollabClient {
     this.stopTimer();
   }
 
-  // unconfirmed hands over the edits the server has not confirmed, with the
-  // attributes they use, for requeue on another client.
-  unconfirmed(): Op[] {
-    return this.pending.filter((p) => !p.noop).map((p) => withPool(p, this.server.pool));
-  }
-
-  // requeue takes over the edits of a client whose deck could not be caught
-  // up (the server started it over). Best effort: an edit whose place is
-  // gone is left out. It returns how many were.
-  requeue(ops: Op[]): number {
-    let lost = 0;
-    for (const old of ops) {
-      const { cid: _cid, baseRev: _rev, ...op } = internOp(old, this.server.pool);
-      try {
-        if (!invertOp(this.display, op, this.me)) throw new Error('target gone');
-        this.display.apply(op);
-        this.pending.push(op);
-      } catch {
-        lost++;
-      }
-    }
-    this.rebuild();
-    this.onChange(true);
-    this.flush();
-    return lost;
-  }
-
   // resume follows SLIDES_CAUGHT_UP: an op still in flight was not stored
   // and goes out again with its cid.
   resume(): void {
     this.connected = true;
     this.committing = false;
     this.flush();
+  }
+
+  // unconfirmed hands over the edits the server has not confirmed, with the
+  // attributes they use and the texts they were made for, for requeue on
+  // another client.
+  unconfirmed(): Unconfirmed {
+    return { ops: this.pending.filter((p) => !p.noop).map((p) => withPool(p, this.server.pool)), base: this.server };
+  }
+
+  // requeue takes over the edits of a client whose deck could not be caught
+  // up (the server started it over). A text that is another one now is
+  // treated as if someone had just changed it, so the edits merge with it.
+  // An edit whose place is gone is left out; requeue returns how many were.
+  requeue({ ops, base }: Unconfirmed): number {
+    this.pending = ops.map((old) => {
+      const { cid: _cid, baseRev: _rev, ...op } = internOp(old, this.server.pool);
+      return op;
+    });
+    for (const s of this.server.slides) {
+      for (const element of [undefined, ...s.elements.map((e) => e.id)]) {
+        const was = base.textOf(s.id, element);
+        const now = this.server.textOf(s.id, element);
+        const changeset = was && now && editChangeset(was, boxText(now), '', this.server.pool);
+        if (changeset) this.passRemote({ type: 'text', slide: s.id, element, changeset }, null);
+      }
+    }
+    const d = this.server.clone();
+    d.pool = this.server.pool;
+    const fits = this.pending.filter((op) => {
+      try {
+        if (op.noop || !invertOp(d, op, this.me)) return false;
+        d.apply(op);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    const lost = this.pending.length - fits.length;
+    this.pending = fits;
+    this.rebuild();
+    this.onChange(true);
+    this.flush();
+    return lost;
   }
 
   // applyLocal applies an edit at once and queues it. Typing makes one text
@@ -226,17 +216,11 @@ export class SlidesCollabClient {
     if (this.mode === 'edit') this.redoStack = [];
   }
 
-  // rebaseHistory moves a stack past a remote op (as the display sees it).
-  private rebaseHistory(stack: Op[][], remote: Op): Op[][] {
-    let applied = remote;
+  // rebaseHistory moves a stack past a remote op, newest entry first.
+  private rebaseHistory(stack: Op[][], pass: RemotePass): Op[][] {
     const out: Op[][] = [];
     for (let i = stack.length - 1; i >= 0; i--) {
-      const entry = stack[i].map((op) => {
-        const next = transform(op, applied, this.server);
-        applied = rebasePast(applied, op, this.server);
-        return next;
-      });
-      const live = entry.filter((op) => !op.noop);
+      const live = stack[i].map((op) => pass.history(op)).filter((op) => !op.noop);
       if (live.length > 0) out.unshift(live);
     }
     return out;
@@ -306,25 +290,24 @@ export class SlidesCollabClient {
       return;
     }
     const op = convertOp(internOp(wireOp, this.server.pool), this.server, 'units');
+    const undo = op.noop ? null : invertOp(this.server, op, this.me);
     this.server.apply(op);
     this.rev = newRev;
-    // The in-flight op is rebased like the server rebases it; the queued
-    // ones follow it, in order.
-    let applied = op;
-    this.pending = this.pending.map((p) => {
-      const next = transform(p, applied, this.server);
-      // A queued op composed after p sees p applied: rebase the remote op
-      // past p for the ops behind it.
-      applied = rebasePast(applied, p, this.server);
-      return next;
-    });
-    // applied is now the remote op as the display sees it.
-    this.closeGroup();
-    this.undoStack = this.rebaseHistory(this.undoStack, applied);
-    this.redoStack = this.rebaseHistory(this.redoStack, applied);
+    this.passRemote(op, undo);
     this.pending = this.pending.filter((p, i) => !p.noop || (i === 0 && this.committing));
     this.rebuild();
     this.onChange(true);
+  }
+
+  // passRemote rebases the pending ops (the one in flight like the server
+  // does, the queued ones after it) and the history past a remote op.
+  private passRemote(op: Op, undo: Op | null): void {
+    this.closeGroup();
+    const pass = new RemotePass(op, undo, this.server, this.me);
+    this.pending = this.pending.map((p) => pass.pending(p));
+    const redo = pass.forRedo();
+    this.undoStack = this.rebaseHistory(this.undoStack, pass);
+    this.redoStack = this.rebaseHistory(this.redoStack, redo);
   }
 
   private rebuild(): void {
@@ -341,26 +324,6 @@ export class SlidesCollabClient {
       }
     });
     this.display = d;
-  }
-}
-
-// rebasePast moves a remote op past a pending one, for the ops queued after
-// it: a remote text change follows a pending one of the same text (with the
-// opposite tie-break) and ends where the pending op deletes its target.
-function rebasePast(remote: Op, pending: Op, deck: Deck): Op {
-  if (remote.noop || pending.noop) return remote;
-  // Nothing is left of a box (or its slide) that the pending op deletes, so
-  // the remote op does nothing to what is queued behind it.
-  const gone =
-    remote.slide === pending.slide &&
-    (pending.type === 'deleteSlide' || (pending.type === 'deleteElement' && remote.element === pending.element && !!remote.element));
-  if (gone) return { ...remote, noop: true };
-  if (remote.type !== 'text') return remote;
-  if (!sameText(remote, pending)) return remote;
-  try {
-    return { ...remote, changeset: follow(pending.changeset!, remote.changeset!, true, deck.pool) };
-  } catch {
-    return { ...remote, noop: true };
   }
 }
 

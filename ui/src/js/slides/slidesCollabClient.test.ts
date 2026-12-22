@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Deck, internOp, newSlide, withPool, type Op } from './model';
-import { SlidesCollabClient, convertOp, transform } from './slidesCollabClient';
+import { Deck, internOp, newSlide, withPool, type ElementPatch, type Op } from './model';
+import { transform } from './rebase';
+import { SlidesCollabClient, convertOp } from './slidesCollabClient';
 import { invertOp } from './undo';
 import { boxText, convertChangeset, editChangeset, formatChangeset, formatsForInsert, formatsOfRange, moveCaret, replaceChangeset, runs, withoutForeignAuthors } from './text';
 
@@ -227,6 +228,94 @@ describe('history', () => {
   });
 });
 
+describe('undo next to other people\'s edits', () => {
+  const setup = () => {
+    const server = new FakeServer(startDeck());
+    const a = server.connect('a.alice');
+    const b = server.connect('a.bob');
+    const set = (c: SlidesCollabClient, props: ElementPatch): void =>
+      c.applyLocal({ type: 'setElement', slide: 's1', element: 'title', props });
+    const box = (c: SlidesCollabClient) => c.display.element('s1', 'title');
+    return { server, a, b, set, box };
+  };
+  const tick = (): Promise<void> => Promise.resolve();
+
+  it('keeps a property someone set after me, and undoes the rest', async () => {
+    const { server, a, b, set, box } = setup();
+    const y = box(a)!.y;
+    set(a, { x: 1, y: 1 });
+    await tick();
+    server.pump([0, 1]);
+    set(b, { x: 2 });
+    server.pump([0, 1]);
+    a.undo();
+    server.pump([0, 1]);
+    expect(box(b)).toMatchObject({ x: 2, y });
+    expect(box(a)).toMatchObject({ x: 2, y });
+  });
+
+  it('goes back to their value when mine was stored after it', async () => {
+    const { server, a, b, set, box } = setup();
+    set(a, { color: '#000001' });
+    await tick();
+    server.pump([0, 1]);
+    set(b, { x: 2 });
+    set(a, { x: 1 });
+    await tick();
+    server.pump([1, 0]); // Bob's first
+    expect(box(b)!.x).toBe(1);
+    a.undo();
+    server.pump([0, 1]);
+    expect(box(b)!.x).toBe(2);
+    a.undo();
+    server.pump([0, 1]);
+    expect(box(b)).toMatchObject({ x: 2, color: '' });
+  });
+
+  it('several of my edits before theirs arrives undo one by one', async () => {
+    const { server, a, b, set, box } = setup();
+    set(b, { x: 7 });
+    set(a, { x: 1 });
+    await tick();
+    set(a, { x: 2 });
+    await tick();
+    server.pump([1, 0]);
+    a.undo();
+    server.pump([0, 1]);
+    expect(box(b)!.x).toBe(1);
+    a.undo();
+    server.pump([0, 1]);
+    expect(box(b)!.x).toBe(7);
+  });
+
+  it('brings a deleted box back with what others did to it meanwhile', async () => {
+    const { server, a, b, set, box } = setup();
+    type(a, 'a.alice', 'title', 'Hello');
+    await tick();
+    server.pump([0, 1]);
+    set(b, { color: '#ff0000' });
+    a.applyLocal({ type: 'deleteElement', slide: 's1', element: 'title' });
+    await tick();
+    server.pump([1, 0]);
+    a.undo();
+    server.pump([0, 1]);
+    expect(box(b)).toMatchObject({ color: '#ff0000' });
+    expect(boxText(box(b)!.text)).toBe('Hello');
+
+    // The same with text, and with the undo already waiting to be sent.
+    type(b, 'a.bob', 'title', 'Hello Bob');
+    a.applyLocal({ type: 'deleteElement', slide: 's1', element: 'title' });
+    await tick();
+    a.undo();
+    server.pump([1, 0]);
+    expect(boxText(box(b)!.text)).toBe('Hello Bob');
+    expect(boxText(box(a)!.text)).toBe('Hello Bob');
+    a.undo(); // Alice's typing
+    server.pump([0, 1]);
+    expect(boxText(box(b)!.text)).toBe(' Bob');
+  });
+});
+
 describe('delivery', () => {
   it('an op without an answer goes out again and is stored once', () => {
     vi.useFakeTimers();
@@ -264,6 +353,23 @@ describe('delivery', () => {
     expect(fresh.deck.slideById('s9')).toBeDefined();
   });
 
+  it('offline typing merges with a text that changed on the server', () => {
+    const server = new FakeServer(startDeck());
+    const a = server.connect('a.alice');
+    type(a, 'a.alice', 'title', 'The plan');
+    server.pump([0]);
+    a.disconnected();
+    type(a, 'a.alice', 'title', 'The plan for May');
+    const fresh = new FakeServer(server.deck.clone());
+    const b = fresh.connect('a.bob');
+    type(b, 'a.bob', 'title', 'Draft: The plan');
+    fresh.pump([0]);
+    const a2 = fresh.connect('a.alice');
+    expect(a2.requeue(a.unconfirmed())).toBe(0);
+    fresh.pump([0, 1]);
+    expect(boxText(fresh.deck.textOf('s1', 'title'))).toBe('Draft: The plan for May');
+  });
+
   it('random edits of three people converge', () => {
     for (const start of [7, 11, 99, 1234, 4242]) randomEdits(start);
   });
@@ -278,11 +384,13 @@ describe('delivery', () => {
       const c = cs[who];
       const box = rnd(2) ? 'title' : 'subtitle';
       const t = c.display.textOf('s1', box);
-      const kind = rnd(12);
+      const kind = rnd(15);
       if (kind === 0 && c.canUndo()) c.undo();
       else if (kind === 1 && c.canRedo()) c.redo();
       else if (kind === 2 && box === 'subtitle') c.applyLocal({ type: 'deleteElement', slide: 's1', element: box });
-      else if (t) {
+      else if (kind >= 13) {
+        c.applyLocal({ type: 'setElement', slide: 's1', element: box, props: rnd(2) ? { x: rnd(50) } : { x: rnd(50), y: rnd(50) } });
+      } else if (t) {
         const chars = [...boxText(t)];
         const at = rnd(chars.length + 1);
         const next = [...chars.slice(0, at), ['x', '😀', '\n', 'ü'][rnd(4)], ...chars.slice(at + rnd(3))].join('');
@@ -294,7 +402,7 @@ describe('delivery', () => {
     }
     server.pump([0, 1, 2]);
     const shape = (d: Deck): string =>
-      JSON.stringify(d.slides[0].elements.map((e) => [e.id, runs(e.text, d.pool)]));
+      JSON.stringify(d.slides[0].elements.map((e) => [e.id, e.x, e.y, runs(e.text, d.pool)]));
     for (const c of cs) {
       expect(c.hasPending()).toBe(false);
       expect(shape(c.display)).toBe(shape(server.deck));
