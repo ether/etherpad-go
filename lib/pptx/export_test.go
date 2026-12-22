@@ -154,7 +154,8 @@ func TestParseColor(t *testing.T) {
 	for in, want := range map[string]struct {
 		hex   string
 		alpha float64
-	}{"#abc": {"AABBCC", 1}, "#abcf": {"AABBCC", 1}, "#112233": {"112233", 1}, "#11223300": {"112233", 0}, "transparent": {"000000", 0}} {
+	}{"#abc": {"AABBCC", 1}, "#abcf": {"AABBCC", 1}, "#112233": {"112233", 1}, "#11223300": {"112233", 0}, "transparent": {"000000", 0},
+		"#1": {"000000", 0}, "#zzzzzz": {"000000", 0}, "red": {"000000", 0}} {
 		hex, alpha := parseColor(in)
 		assert.Equal(t, want.hex, hex, in)
 		assert.InDelta(t, want.alpha, alpha, 0.001, in)

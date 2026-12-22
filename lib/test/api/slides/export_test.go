@@ -44,6 +44,9 @@ func testDeckExport(t *testing.T, ds testutils.TestDataStore) {
 	assert.Equal(t, 200, status)
 	assert.NotContains(t, name, "talk", "a read-only link does not give the pad away")
 
+	status, _, _ = get("r.0123456789abcdef0123456789abcdef")
+	assert.Equal(t, 403, status, "a read-only link to nothing")
+
 	status, _, _ = get("notes")
 	assert.Equal(t, 404, status, "a text pad is no presentation")
 	p, err := ds.PadManager.GetPad("notes", nil, nil)

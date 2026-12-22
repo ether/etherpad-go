@@ -832,7 +832,7 @@ export function startSlidesEditor(root: HTMLElement): void {
       select([]);
       return;
     }
-    if (ev.key === 'Enter' && selected.length === 1) {
+    if (ev.key === 'Enter' && !mod && selected.length === 1) {
       ev.preventDefault();
       startEditing(selected[0]);
       return;

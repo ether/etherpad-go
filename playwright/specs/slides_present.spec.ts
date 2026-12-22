@@ -63,6 +63,14 @@ test.describe('Presenting', () => {
     await page.getByRole('button', { name: /End the presentation/ }).click();
     await expect(page.locator('.sl-show')).toHaveCount(0);
     await expect(page.locator('.sl-count')).toHaveText('Slide 3 of 3'); // where the show was
+
+    // The shortcut presents also with a box selected.
+    await title(page).click();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+Enter');
+    await expect(shown(page)).toHaveText('Third');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.sl-show')).toHaveCount(0);
     await other.context().close();
   });
 

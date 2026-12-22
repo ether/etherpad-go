@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,8 @@ import (
 )
 
 const defaultFontSize = 36.0
+
+var hexColor = regexp.MustCompile(`^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`)
 
 func (w *writer) emu(px float64) int64 { return int64(math.Round(px * w.scale)) }
 
@@ -35,7 +38,7 @@ func esc(s string) string {
 // parseColor splits a CSS colour of the model (#rgb, #rgba, #rrggbb,
 // #rrggbbaa, transparent) into RRGGBB and opacity (0 to 1).
 func parseColor(c string) (hex string, alpha float64) {
-	if !strings.HasPrefix(c, "#") {
+	if !hexColor.MatchString(c) { // transparent, or nothing the model knows
 		return "000000", 0
 	}
 	h := c[1:]
