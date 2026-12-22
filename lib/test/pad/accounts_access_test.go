@@ -37,6 +37,7 @@ func accountsApp(t *testing.T, cfg *settings.Settings, hookSystem *hooks.Hook) (
 	app.Get("/", handler)
 	app.Get("/p/*", handler)
 	app.Get("/s/*", handler)
+	app.Get("/d/*", handler)
 	return app, m, readOnlyManager, &captured
 }
 
@@ -52,6 +53,7 @@ func TestAccessByVisitorRolesAndPadPatterns(t *testing.T) {
 		"/p/team%2Fnotes":    200,
 		"/p/public%2Fflyer":  200,
 		"/s/public%2Fbudget": 200,
+		"/d/public%2Ftalk":   200,
 		"/admin-auth/":       401,
 	} {
 		resp, _ := do(t, app, path, "")

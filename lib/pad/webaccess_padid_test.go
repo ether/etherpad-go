@@ -8,11 +8,13 @@ func TestExtractEncodedPadId(t *testing.T) {
 		"/s/foo":             "foo", // spreadsheet pages share the pad auth model
 		"/s/foo/import":      "foo",
 		"/s/foo/export.xlsx": "foo",
+		"/d/foo":             "foo", // presentations too
 		"/p/foo/timeslider":  "foo",
 		"/p/a%20b":           "a%20b", // still encoded; caller unescapes
 		"/other":             "",
 		"/":                  "",
 		"/s/":                "",
+		"/d/":                "",
 		"/p/":                "",
 	}
 	for path, want := range cases {

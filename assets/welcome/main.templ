@@ -90,12 +90,11 @@ templ Page(settings *settings.Settings, translations map[string]string, socialMe
 							<span class="card-desc">{tr(translations, "index.newSheetDesc", "Calculate like in Excel")}</span>
 						</button>
 
-						<div class="card card-soon" aria-disabled="true">
-							<span class="soon-badge">{tr(translations, "index.soon", "SOON")}</span>
+						<button type="button" class="card card-slides" id="newSlides">
 							<span class="card-icon icon-slides"><span></span></span>
 							<span class="card-title">{tr(translations, "index.presentation", "Presentation")}</span>
 							<span class="card-desc">{tr(translations, "index.presentationDesc", "Create slides")}</span>
-						</div>
+						</button>
 					</div>
 
 					<form action="#" id="go2Name" class="open-row">

@@ -1,0 +1,1246 @@
+// The presentation editor (/d/:pad): a slide list on the left, the slide on
+// a canvas in the middle, speaker notes below. Elements are selected, moved,
+// resized and rotated on the canvas; double-clicking a text box or shape
+// edits its text, which several people can do in the same box at once (the
+// edit becomes a changeset, see text.ts). Every change is an op sent through
+// SlidesCollabClient.
+import * as socketio from '../socketio';
+import { unpack } from '../Changeset';
+import padutils, { Cookies } from '../pad_utils';
+import {
+  Deck,
+  LAYOUTS,
+  MAX_ELEMENTS,
+  MAX_SLIDES,
+  SHAPES,
+  cloneElement,
+  cloneSlide,
+  emptyText,
+  newSlide,
+  type DeckData,
+  type ElementPatch,
+  type Op,
+  type Slide,
+  type SlideElement,
+} from './model';
+import { SlidesCollabClient } from './slidesCollabClient';
+import { placeElement, renderSlide } from './render';
+import {
+  FORMATS,
+  boxText,
+  editChangeset,
+  formatChangeset,
+  formatsOfRange,
+  moveCaret,
+  withoutForeignAuthors,
+  type Format,
+} from './text';
+import { SlideTextEditor } from './slideTextEditor';
+import { SLIDES_CSS } from './slidesTheme';
+
+interface SlidesVarsData {
+  deck: DeckData;
+  head: number;
+  epoch: number;
+  userId: string;
+  userColor: string;
+  readonly: boolean;
+}
+
+interface Presence {
+  userId: string;
+  name: string;
+  color: string;
+  slide: string;
+  selected: string[];
+  editing?: string;
+}
+
+const LAYOUT_NAMES: Record<string, string> = {
+  title: 'Title',
+  'title-content': 'Title and content',
+  section: 'Section header',
+  blank: 'Blank',
+};
+
+const SHAPE_NAMES: Record<string, string> = {
+  rect: 'Rectangle',
+  roundRect: 'Rounded rectangle',
+  ellipse: 'Ellipse',
+  triangle: 'Triangle',
+  diamond: 'Diamond',
+  rightArrow: 'Arrow right',
+  leftArrow: 'Arrow left',
+  star5: 'Star',
+  callout: 'Callout',
+};
+
+const PLACEHOLDERS: Record<string, string> = {
+  title: 'Click to add title',
+  subtitle: 'Click to add subtitle',
+  body: 'Click to add text',
+};
+
+const newId = (): string => {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+};
+
+const MIN_SIZE = 8;
+const MAX_TEXT = 100_000;
+// tooLong: the edit makes a text longer than the server takes.
+const tooLong = (changeset: string): boolean => {
+  const { oldLen, newLen } = unpack(changeset);
+  return newLen > MAX_TEXT && newLen > oldLen;
+};
+const round = (v: number): number => Math.round(v * 10) / 10;
+
+export function startSlidesEditor(root: HTMLElement): void {
+  const padId = decodeURIComponent(location.pathname.substring(location.pathname.lastIndexOf('/') + 1));
+  const socket = socketio.connect('', '/', { query: { padId } });
+
+  const style = document.createElement('style');
+  style.textContent = SLIDES_CSS;
+  document.head.appendChild(style);
+
+  let collab: SlidesCollabClient | null = null;
+  let me = '';
+  let readOnly = false;
+  let currentSlide = '';
+  let selected: string[] = [];
+  let editing: string | null = null; // element whose text is being edited
+  let editor: SlideTextEditor | null = null;
+  const others = new Map<string, Presence>();
+  let clipboard: SlideElement[] = [];
+
+  // --- layout ------------------------------------------------------------------
+
+  root.innerHTML = '';
+  root.className = 'sl-app';
+  const top = el('header', 'sl-topbar');
+  const titleInput = document.createElement('input');
+  titleInput.className = 'sl-title';
+  titleInput.placeholder = 'Untitled presentation';
+  titleInput.maxLength = 200;
+  titleInput.setAttribute('aria-label', 'Presentation title');
+  const tools = el('div', 'sl-tools');
+  top.append(titleInput, tools);
+
+  const main = el('div', 'sl-main');
+  const sidebar = el('nav', 'sl-sidebar');
+  sidebar.setAttribute('aria-label', 'Slides');
+  const thumbs = el('div', 'sl-thumbs');
+  const addSlideBtn = button('+ New slide', 'sl-add-slide', () => addSlide('title-content'));
+  sidebar.append(thumbs, addSlideBtn);
+
+  const work = el('div', 'sl-work');
+  const stage = el('div', 'sl-stage');
+  const canvasHolder = el('div', 'sl-canvas');
+  stage.appendChild(canvasHolder);
+  const notes = document.createElement('textarea');
+  notes.className = 'sl-notes';
+  notes.placeholder = 'Speaker notes';
+  notes.setAttribute('aria-label', 'Speaker notes');
+  work.append(stage, notes);
+  main.append(sidebar, work);
+
+  const status = el('footer', 'sl-status');
+  const connEl = el('span', 'sl-conn');
+  const flashEl = el('span', 'sl-flash');
+  const countEl = el('span', 'sl-count');
+  status.append(countEl, flashEl, connEl);
+  root.append(top, main, status);
+  connEl.textContent = 'Connecting…';
+
+  let flashTimer: ReturnType<typeof setTimeout> | null = null;
+  const flash = (msg: string): void => {
+    flashEl.textContent = msg;
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => (flashEl.textContent = ''), 5000);
+  };
+
+  // --- toolbar -------------------------------------------------------------------
+
+  const layoutMenu = menu('New slide', LAYOUTS.map((l) => [l, LAYOUT_NAMES[l] ?? l]), (l) => addSlide(l));
+  const textBtn = button('Text box', 'sl-btn', () => addTextBox());
+  const shapeMenu = menu('Shape', SHAPES.map((s) => [s, SHAPE_NAMES[s] ?? s]), (s) => addShape(s));
+  const lineBtn = button('Line', 'sl-btn', () => addLine('line'));
+  const arrowBtn = button('Arrow', 'sl-btn', () => addLine('arrow'));
+  const frontBtn = button('Bring forward', 'sl-btn', () => reorder(1));
+  const backBtn = button('Send backward', 'sl-btn', () => reorder(-1));
+  const deleteBtn = button('Delete', 'sl-btn sl-danger', () => deleteSelected());
+
+  const fillInput = colorInput('Fill colour', 'Fill', (v) => patchSelected({ fill: v }, (e) => e.type === 'shape'));
+  const strokeInput = colorInput('Line colour', 'Line', (v) => patchSelected({ stroke: v }, (e) => e.type === 'shape' || e.type === 'line'));
+  const textColorInput = colorInput('Text colour', 'Text', (v) => patchSelected({ color: v }, (e) => e.type === 'text' || e.type === 'shape'));
+  const sizeSelect = document.createElement('select');
+  sizeSelect.className = 'sl-select';
+  sizeSelect.title = 'Font size';
+  for (const s of [12, 16, 20, 24, 28, 32, 36, 40, 48, 60, 72, 80, 96, 120]) sizeSelect.add(new Option(String(s), String(s)));
+  sizeSelect.addEventListener('change', () =>
+    patchSelected({ fontSize: Number(sizeSelect.value) }, (e) => e.type === 'text' || e.type === 'shape'),
+  );
+  const alignSelect = document.createElement('select');
+  alignSelect.className = 'sl-select';
+  alignSelect.title = 'Alignment';
+  for (const [v, n] of [['left', 'Left'], ['center', 'Centre'], ['right', 'Right'], ['justify', 'Justify']]) alignSelect.add(new Option(n, v));
+  alignSelect.addEventListener('change', () => patchSelected({ align: alignSelect.value }, (e) => e.type === 'text' || e.type === 'shape'));
+  const bgInput = colorInput('Slide background', 'Slide', (v) => {
+    if (currentSlide) local({ type: 'setSlide', slide: currentSlide, slideProps: { background: v } });
+  });
+
+  // Character formats: of the selected text while editing, else of the whole
+  // box. The buttons keep the focus (and so the selection) in the text.
+  const formatButtons = FORMATS.map((f) => {
+    const [label, name] = { bold: ['B', 'Bold'], italic: ['I', 'Italic'], underline: ['U', 'Underline'], strikethrough: ['S', 'Strikethrough'] }[f];
+    const b = button(label, `sl-btn sl-fmt sl-fmt-${f}`, () => toggleFormat(f), name);
+    b.addEventListener('pointerdown', (ev) => ev.preventDefault());
+    b.addEventListener('mousedown', (ev) => ev.preventDefault());
+    return b;
+  });
+  const undoBtn = button('↶', 'sl-btn', () => undo(), 'Undo');
+  const redoBtn = button('↷', 'sl-btn', () => redo(), 'Redo');
+  const historyGroup = el('div', 'sl-group');
+  historyGroup.append(undoBtn, redoBtn);
+
+  const insertGroup = el('div', 'sl-group');
+  insertGroup.append(layoutMenu, textBtn, shapeMenu, lineBtn, arrowBtn);
+  const arrangeGroup = el('div', 'sl-group');
+  arrangeGroup.append(frontBtn, backBtn, deleteBtn);
+  const styleGroup = el('div', 'sl-group');
+  styleGroup.append(fillInput.wrap, strokeInput.wrap, textColorInput.wrap, ...formatButtons, sizeSelect, alignSelect, bgInput.wrap);
+  tools.append(historyGroup, insertGroup, arrangeGroup, styleGroup);
+
+  // --- sending -------------------------------------------------------------------
+
+  const transport = {
+    send: (op: Op) =>
+      socket.emit('message', {
+        type: 'COLLABROOM',
+        component: 'slides',
+        data: { type: 'SLIDES_OP', op, baseRev: op.baseRev },
+      }),
+  };
+
+  const local = (op: Op): void => {
+    if (!collab || readOnly) return;
+    collab.applyLocal(op);
+    if (collab.hasPending()) connEl.textContent = 'Saving…';
+  };
+
+  let presenceTimer: ReturnType<typeof setTimeout> | null = null;
+  const sendPresence = (): void => {
+    if (presenceTimer) clearTimeout(presenceTimer);
+    presenceTimer = setTimeout(() => {
+      socket.emit('message', {
+        type: 'COLLABROOM',
+        component: 'slides',
+        data: { type: 'SLIDES_PRESENCE', slide: currentSlide, selected, editing: editing ?? '' },
+      });
+    }, 80);
+  };
+
+  const deck = (): Deck | null => collab?.display ?? null;
+  const slide = (): Slide | undefined => deck()?.slideById(currentSlide);
+  const selectedElements = (): SlideElement[] => {
+    const s = slide();
+    return s ? s.elements.filter((e) => selected.includes(e.id)) : [];
+  };
+
+  // --- actions -------------------------------------------------------------------
+
+  function addSlide(layout: string): void {
+    const d = deck();
+    if (!d || readOnly) return;
+    if (d.slides.length >= MAX_SLIDES) {
+      flash(`A presentation has at most ${MAX_SLIDES} slides.`);
+      return;
+    }
+    const id = newId();
+    const index = d.slideIndex(currentSlide) + 1;
+    local({ type: 'addSlide', slide: id, index, slideData: newSlide(id, layout, d.width, d.height) });
+    selectSlide(id);
+  }
+
+  function duplicateSlide(id: string): void {
+    const d = deck();
+    const s = d?.slideById(id);
+    if (!d || !s || readOnly) return;
+    const copy = cloneSlide(s);
+    copy.id = newId();
+    copy.notes = withoutForeignAuthors(copy.notes, d.pool, me);
+    for (const e of copy.elements) if (e.text) e.text = withoutForeignAuthors(e.text, d.pool, me);
+    local({ type: 'addSlide', slide: copy.id, index: d.slideIndex(id) + 1, slideData: copy });
+    selectSlide(copy.id);
+  }
+
+  function deleteSlide(id: string): void {
+    const d = deck();
+    if (!d || readOnly) return;
+    if (d.slides.length <= 1) {
+      flash('A presentation keeps at least one slide.');
+      return;
+    }
+    const i = d.slideIndex(id);
+    local({ type: 'deleteSlide', slide: id });
+    const next = deck()?.slides[Math.min(i, (deck()?.slides.length ?? 1) - 1)];
+    if (next) selectSlide(next.id);
+  }
+
+  function insertElement(e: SlideElement): void {
+    const s = slide();
+    if (!s || readOnly) return;
+    if (s.elements.length >= MAX_ELEMENTS) {
+      flash(`A slide has at most ${MAX_ELEMENTS} elements.`);
+      return;
+    }
+    local({ type: 'addElement', slide: s.id, element: e.id, index: s.elements.length, elementData: e });
+    select([e.id]);
+  }
+
+  function centred(w: number, h: number): { x: number; y: number; w: number; h: number } {
+    const d = deck()!;
+    return { x: round((d.width - w) / 2), y: round((d.height - h) / 2), w, h };
+  }
+
+  function addTextBox(): void {
+    if (!deck()) return;
+    const e: SlideElement = {
+      id: newId(), type: 'text', ...centred(800, 120), text: emptyText(), fontSize: 36, valign: 'top',
+    };
+    insertElement(e);
+    startEditing(e.id);
+  }
+
+  function addShape(shape: string): void {
+    if (!deck()) return;
+    insertElement({ id: newId(), type: 'shape', shape, ...centred(400, 300), text: emptyText(), fontSize: 36 });
+  }
+
+  function addLine(shape: string): void {
+    if (!deck()) return;
+    insertElement({ id: newId(), type: 'line', shape, ...centred(500, 20), strokeWidth: 4 });
+  }
+
+  function deleteSelected(): void {
+    const s = slide();
+    if (!s || readOnly) return;
+    for (const id of selected) local({ type: 'deleteElement', slide: s.id, element: id });
+    select([]);
+  }
+
+  // reorder moves the selection one step up (1) or down (-1) in z-order.
+  function reorder(dir: 1 | -1): void {
+    const s = slide();
+    if (!s || readOnly) return;
+    const ids = s.elements.map((e) => e.id).filter((id) => selected.includes(id));
+    const order = dir > 0 ? [...ids].reverse() : ids;
+    for (const id of order) {
+      const now = slide()!;
+      const i = now.elements.findIndex((e) => e.id === id);
+      const j = i + dir;
+      if (j < 0 || j >= now.elements.length || selected.includes(now.elements[j].id)) continue;
+      local({ type: 'moveElement', slide: now.id, element: id, index: j });
+    }
+  }
+
+  function patchSelected(props: ElementPatch, applies: (e: SlideElement) => boolean): void {
+    const s = slide();
+    if (!s || readOnly) return;
+    for (const e of selectedElements()) if (applies(e)) local({ type: 'setElement', slide: s.id, element: e.id, props });
+  }
+
+  function copySelected(): void {
+    clipboard = selectedElements().map(cloneElement);
+  }
+
+  function paste(): void {
+    const d = deck();
+    const s = slide();
+    if (!d || !s || readOnly || clipboard.length === 0) return;
+    const ids: string[] = [];
+    for (const c of clipboard) {
+      const e = cloneElement(c);
+      e.id = newId();
+      e.x = round(e.x + 20);
+      e.y = round(e.y + 20);
+      if (e.text) e.text = withoutForeignAuthors(e.text, d.pool, me);
+      if (slide()!.elements.length >= MAX_ELEMENTS) break;
+      local({ type: 'addElement', slide: s.id, element: e.id, index: slide()!.elements.length, elementData: e });
+      ids.push(e.id);
+    }
+    // The next paste lands further along.
+    clipboard = clipboard.map((c) => ({ ...c, x: c.x + 20, y: c.y + 20 }));
+    select(ids);
+  }
+
+  function toggleFormat(f: Format): void {
+    if (readOnly) return;
+    if (editor) {
+      editor.toggle(f);
+      return;
+    }
+    const d = deck();
+    const s = slide();
+    if (!d || !s) return;
+    const texts = selectedElements().filter((e) => e.text && boxText(e.text) !== '');
+    const on = !texts.every((e) => formatsOfRange(e.text!, 0, e.text!.text.length - 1, d.pool).has(f));
+    for (const e of texts) {
+      local({ type: 'text', slide: s.id, element: e.id, changeset: formatChangeset(e.text!, 0, e.text!.text.length - 1, f, on, d.pool) });
+    }
+  }
+
+  // showUndone goes to the slide an undone or redone step changed.
+  function showUndone(ops: Op[]): void {
+    const at = ops.find((op) => op.slide && deck()?.slideById(op.slide))?.slide;
+    if (at && at !== currentSlide) selectSlide(at);
+  }
+  function undo(): void {
+    if (collab && !readOnly) showUndone(collab.undo());
+  }
+  function redo(): void {
+    if (collab && !readOnly) showUndone(collab.redo());
+  }
+
+  function nudge(dx: number, dy: number): void {
+    const s = slide();
+    if (!s || readOnly) return;
+    for (const e of selectedElements()) local({ type: 'setElement', slide: s.id, element: e.id, props: { x: round(e.x + dx), y: round(e.y + dy) } });
+  }
+
+  // --- selection -----------------------------------------------------------------
+
+  function selectSlide(id: string): void {
+    if (id === currentSlide) return;
+    stopEditing();
+    currentSlide = id;
+    selected = [];
+    renderAll();
+    sendPresence();
+    thumbs.querySelector<HTMLElement>(`[data-slide="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function select(ids: string[], leaveText = false): void {
+    if (editing && (leaveText || !ids.includes(editing))) stopEditing();
+    selected = ids;
+    renderCanvas();
+    updateTools();
+    sendPresence();
+  }
+
+  // --- text editing -------------------------------------------------------------
+
+  const innerOf = (id: string): HTMLElement | null =>
+    canvasHolder.querySelector<HTMLElement>(`.sl-el[data-id="${CSS.escape(id)}"] .sl-text-inner`);
+
+  function startEditing(id: string): void {
+    const e = deck()?.element(currentSlide, id);
+    if (!e?.text || readOnly || editing === id) return;
+    stopEditing();
+    selected = [id];
+    renderCanvas();
+    const inner = innerOf(id);
+    if (!inner) return;
+    inner.classList.remove('sl-placeholder');
+    editing = id;
+    const slideId = currentSlide;
+    editor = new SlideTextEditor(inner, {
+      text: () => deck()?.textOf(slideId, id),
+      pool: () => deck()!.pool,
+      author: me,
+      commit: (changeset) => {
+        if (tooLong(changeset)) {
+          flash('This text is too long.');
+          editor?.sync();
+          return;
+        }
+        local({ type: 'text', slide: slideId, element: id, changeset });
+      },
+      undo,
+      redo,
+      done: () => select([id], true),
+      onSelection: updateTools,
+    });
+    renderCanvas();
+    updateTools();
+    sendPresence();
+  }
+
+  function stopEditing(): void {
+    if (!editing) return;
+    editor?.destroy();
+    editor = null;
+    editing = null;
+    renderCanvas();
+    sendPresence();
+  }
+
+  // --- notes ---------------------------------------------------------------------
+
+  let notesText = '';
+  notes.addEventListener('input', () => {
+    if (!currentSlide) return;
+    commitTextArea();
+  });
+  function commitTextArea(): void {
+    const d = deck();
+    const target = d?.textOf(currentSlide, undefined);
+    if (!d || !target) return;
+    const cs = editChangeset(target, notes.value, me, d.pool);
+    if (cs && tooLong(cs)) {
+      flash('This text is too long.');
+      notes.value = notesText;
+      return;
+    }
+    if (cs) local({ type: 'text', slide: currentSlide, changeset: cs });
+    notesText = boxText(deck()?.textOf(currentSlide, undefined));
+  }
+  function syncNotes(): void {
+    const now = boxText(deck()?.textOf(currentSlide, undefined));
+    if (now === notes.value) {
+      notesText = now;
+      return;
+    }
+    const focused = document.activeElement === notes;
+    const start = notes.selectionStart;
+    const end = notes.selectionEnd;
+    notes.value = now;
+    if (focused) {
+      notes.selectionStart = moveCaret(notesText, now, start);
+      notes.selectionEnd = moveCaret(notesText, now, end);
+    }
+    notesText = now;
+  }
+
+  // --- canvas --------------------------------------------------------------------
+
+  let scale = 1;
+  const fit = (): void => {
+    const d = deck();
+    if (!d) return;
+    const pad = 32;
+    const w = stage.clientWidth - pad * 2;
+    const h = stage.clientHeight - pad * 2;
+    scale = Math.max(0.05, Math.min(w / d.width, h / d.height));
+    canvasHolder.style.width = `${d.width * scale}px`;
+    canvasHolder.style.height = `${d.height * scale}px`;
+    const s = canvasHolder.firstElementChild as HTMLElement | null;
+    if (s) s.style.transform = `scale(${scale})`;
+  };
+  new ResizeObserver(fit).observe(stage);
+
+  function renderCanvas(): void {
+    const d = deck();
+    const s = slide();
+    if (!d || !s) return;
+    const view = renderSlide(d, s);
+    view.classList.add('sl-slide-main');
+    for (const node of Array.from(view.querySelectorAll<HTMLElement>('.sl-el'))) {
+      const e = s.elements.find((x) => x.id === node.dataset.id);
+      const inner = node.querySelector<HTMLElement>('.sl-text-inner');
+      if (e?.role && inner && boxText(e.text) === '' && e.id !== editing) {
+        inner.dataset.placeholder = PLACEHOLDERS[e.role] ?? '';
+        inner.classList.add('sl-placeholder');
+      }
+    }
+    view.style.transform = `scale(${scale})`;
+    drawSelection(view, s);
+    drawPresence(view, s);
+    const inner = editing ? innerOf(editing) : null;
+    if (editing && (!inner || !s.elements.some((x) => x.id === editing))) {
+      // Someone deleted the box this client was typing in.
+      editor?.destroy();
+      editor = null;
+      editing = null;
+    }
+    if (!editing || !inner) {
+      canvasHolder.replaceChildren(view);
+      return;
+    }
+    // Moving the edited box in the DOM would take its focus and end an input
+    // method's composition: it stays where it is and the rest of the slide
+    // is replaced around it.
+    const keep = inner.closest<HTMLElement>('.sl-el')!;
+    const old = keep.parentElement!;
+    old.style.cssText = view.style.cssText;
+    for (const c of Array.from(old.children)) if (c !== keep) c.remove();
+    let above = false;
+    for (const c of Array.from(view.children) as HTMLElement[]) {
+      if (c.dataset.id !== editing) {
+        if (above) old.appendChild(c);
+        else old.insertBefore(c, keep);
+        continue;
+      }
+      above = true;
+      keep.style.cssText = c.style.cssText;
+      keep.querySelector<HTMLElement>('.sl-text')!.style.cssText = c.querySelector<HTMLElement>('.sl-text')!.style.cssText;
+      const svg = c.querySelector('svg');
+      if (svg) keep.querySelector('svg')?.replaceWith(svg);
+    }
+    editor?.sync();
+  }
+
+  // drawSelection outlines the selected elements; one selected element gets
+  // resize and rotate handles.
+  function drawSelection(view: HTMLElement, s: Slide): void {
+    for (const e of s.elements) {
+      if (!selected.includes(e.id)) continue;
+      const box = el('div', 'sl-sel');
+      box.dataset.for = e.id;
+      placeElement(box, e);
+      box.style.setProperty('--inv', String(1 / scale));
+      if (selected.length === 1 && !readOnly && editing !== e.id) {
+        for (const h of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+          if (e.type === 'line' && h !== 'e' && h !== 'w') continue;
+          const handle = el('div', `sl-handle sl-h-${h}`);
+          handle.dataset.handle = h;
+          box.appendChild(handle);
+        }
+        const rot = el('div', 'sl-handle sl-rot');
+        rot.dataset.handle = 'rot';
+        rot.title = 'Rotate (Shift: 15° steps)';
+        box.appendChild(rot);
+      }
+      view.appendChild(box);
+    }
+  }
+
+  function drawPresence(view: HTMLElement, s: Slide): void {
+    for (const p of others.values()) {
+      if (p.slide !== s.id) continue;
+      for (const id of new Set([...p.selected, ...(p.editing ? [p.editing] : [])])) {
+        const e = s.elements.find((x) => x.id === id);
+        if (!e) continue;
+        const box = el('div', 'sl-remote');
+        placeElement(box, e);
+        box.style.setProperty('--c', p.color || '#888');
+        box.style.setProperty('--inv', String(1 / scale));
+        const tag = el('span', 'sl-remote-name');
+        tag.textContent = (p.name || 'Anonymous') + (p.editing === id ? ' ✎' : '');
+        box.appendChild(tag);
+        view.appendChild(box);
+      }
+    }
+  }
+
+  // --- pointer: select, move, resize, rotate -------------------------------------
+
+  interface Drag {
+    kind: 'move' | 'resize' | 'rot';
+    handle?: string;
+    startX: number;
+    startY: number;
+    start: SlideElement[];
+    moved: boolean;
+    // Text to edit if the pointer goes up without having moved.
+    edit?: string;
+  }
+  let drag: Drag | null = null;
+
+  const toSlide = (ev: PointerEvent): { x: number; y: number } => {
+    const r = canvasHolder.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale };
+  };
+
+  canvasHolder.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    const target = ev.target as HTMLElement;
+    if (target.closest('.sl-editing')) return; // caret placement inside the edited text
+    const s = slide();
+    if (!s) return;
+    const handle = target.closest<HTMLElement>('.sl-handle')?.dataset.handle;
+    const hit = target.closest<HTMLElement>('.sl-el, .sl-sel');
+    const id = hit?.dataset.id ?? hit?.dataset.for;
+    if (!handle && !id) {
+      select([]);
+      return;
+    }
+    if (readOnly) {
+      if (id) select([id]);
+      return;
+    }
+    // A click into an empty placeholder, or into a box that was selected
+    // already, starts editing its text.
+    const e = s.elements.find((x) => x.id === id);
+    const edit =
+      id && !handle && !ev.shiftKey && e?.text && ((e.role && boxText(e.text) === '') || (selected.length === 1 && selected[0] === id))
+        ? id
+        : undefined;
+    if (id && !handle) {
+      if (ev.shiftKey) select(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+      else if (!selected.includes(id)) select([id]);
+    }
+    const p = toSlide(ev);
+    drag = {
+      kind: handle === 'rot' ? 'rot' : handle ? 'resize' : 'move',
+      handle,
+      startX: p.x,
+      startY: p.y,
+      start: selectedElements().map(cloneElement),
+      moved: false,
+      edit,
+    };
+    (document.activeElement as HTMLElement | null)?.blur();
+    canvasHolder.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+  });
+
+  canvasHolder.addEventListener('pointermove', (ev) => {
+    if (!drag) return;
+    const p = toSlide(ev);
+    const dx = p.x - drag.startX;
+    const dy = p.y - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) * scale < 3) return;
+    drag.moved = true;
+    for (const frame of framesFor(drag, dx, dy, p, ev.shiftKey)) {
+      for (const node of canvasHolder.querySelectorAll<HTMLElement>(`[data-id="${CSS.escape(frame.id)}"], [data-for="${CSS.escape(frame.id)}"]`)) {
+        placeElement(node, frame);
+      }
+    }
+  });
+
+  const endDrag = (ev: PointerEvent): void => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    if (!d.moved) {
+      if (d.edit) startEditing(d.edit);
+      return;
+    }
+    const p = toSlide(ev);
+    const s = slide();
+    if (!s) return;
+    for (const f of framesFor(d, p.x - d.startX, p.y - d.startY, p, ev.shiftKey)) {
+      const before = d.start.find((e) => e.id === f.id)!;
+      const props: ElementPatch = {};
+      for (const k of ['x', 'y', 'w', 'h', 'rot'] as const) {
+        const v = round(f[k] ?? 0);
+        if (v !== round(before[k] ?? 0)) props[k] = v;
+      }
+      if (Object.keys(props).length > 0) local({ type: 'setElement', slide: s.id, element: f.id, props });
+    }
+    renderCanvas();
+  };
+  canvasHolder.addEventListener('pointerup', endDrag);
+  canvasHolder.addEventListener('pointercancel', () => {
+    drag = null;
+    renderCanvas();
+  });
+
+  // framesFor computes where the dragged elements are now.
+  function framesFor(d: Drag, dx: number, dy: number, p: { x: number; y: number }, shift: boolean): SlideElement[] {
+    if (d.kind === 'move') return d.start.map((e) => ({ ...e, x: e.x + dx, y: e.y + dy }));
+    const e = d.start[0];
+    if (!e) return [];
+    const cx = e.x + e.w / 2;
+    const cy = e.y + e.h / 2;
+    if (d.kind === 'rot') {
+      let a = (Math.atan2(p.y - cy, p.x - cx) * 180) / Math.PI + 90;
+      if (shift) a = Math.round(a / 15) * 15;
+      a = ((a % 360) + 360) % 360;
+      return [{ ...e, rot: a }];
+    }
+    // Resize in the element's own (rotated) axes, keeping the opposite
+    // side where it is.
+    const h = d.handle ?? '';
+    const hx = h.includes('e') ? 1 : h.includes('w') ? -1 : 0;
+    const hy = h.includes('s') ? 1 : h.includes('n') ? -1 : 0;
+    const t = ((e.rot ?? 0) * Math.PI) / 180;
+    const cos = Math.cos(t);
+    const sin = Math.sin(t);
+    const lx = dx * cos + dy * sin;
+    const ly = -dx * sin + dy * cos;
+    let w = Math.max(MIN_SIZE, e.w + hx * lx);
+    let hh = e.type === 'line' ? e.h : Math.max(MIN_SIZE, e.h + hy * ly);
+    if (shift && hx !== 0 && hy !== 0 && e.w > 0 && e.h > 0) {
+      const k = Math.max(w / e.w, hh / e.h);
+      w = e.w * k;
+      hh = e.h * k;
+    }
+    const ox = (hx * (w - e.w)) / 2;
+    const oy = (hy * (hh - e.h)) / 2;
+    const ncx = cx + ox * cos - oy * sin;
+    const ncy = cy + ox * sin + oy * cos;
+    return [{ ...e, x: ncx - w / 2, y: ncy - hh / 2, w, h: hh }];
+  }
+
+  canvasHolder.addEventListener('dblclick', (ev) => {
+    // The pointer capture makes the canvas the event's target: look up what
+    // is under the pointer.
+    const id = document
+      .elementsFromPoint(ev.clientX, ev.clientY)
+      .map((n) => n.closest<HTMLElement>('.sl-canvas .sl-el')?.dataset.id)
+      .find((x) => x !== undefined);
+    if (id && !readOnly) startEditing(id);
+  });
+
+  // --- keyboard ------------------------------------------------------------------
+
+  document.addEventListener('keydown', (ev) => {
+    const t = ev.target as HTMLElement;
+    if (t.closest('input, textarea, select, [contenteditable="plaintext-only"], [contenteditable="true"]')) return;
+    const mod = ev.ctrlKey || ev.metaKey;
+    const d = deck();
+    if (!d) return;
+    if ((ev.key === 'Delete' || ev.key === 'Backspace') && !readOnly) {
+      ev.preventDefault();
+      if (selected.length > 0) deleteSelected();
+      else if (t.closest('.sl-sidebar')) deleteSlide(currentSlide);
+      return;
+    }
+    if (ev.key === 'Escape') {
+      select([]);
+      return;
+    }
+    if (ev.key === 'Enter' && selected.length === 1) {
+      ev.preventDefault();
+      startEditing(selected[0]);
+      return;
+    }
+    if (ev.key.startsWith('Arrow') && selected.length > 0 && !readOnly) {
+      ev.preventDefault();
+      const step = ev.shiftKey ? 10 : 1;
+      nudge(ev.key === 'ArrowLeft' ? -step : ev.key === 'ArrowRight' ? step : 0, ev.key === 'ArrowUp' ? -step : ev.key === 'ArrowDown' ? step : 0);
+      return;
+    }
+    if (ev.key === 'PageDown' || ev.key === 'PageUp' || (selected.length === 0 && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp'))) {
+      const i = d.slideIndex(currentSlide) + (ev.key === 'PageDown' || ev.key === 'ArrowDown' ? 1 : -1);
+      if (i >= 0 && i < d.slides.length) {
+        ev.preventDefault();
+        selectSlide(d.slides[i].id);
+      }
+      return;
+    }
+    if (mod && !ev.altKey && /^[zybiu]$/i.test(ev.key)) {
+      ev.preventDefault();
+      const key = ev.key.toLowerCase();
+      if (key === 'z' && !ev.shiftKey) undo();
+      else if (key === 'z' || key === 'y') redo();
+      else toggleFormat(key === 'b' ? 'bold' : key === 'i' ? 'italic' : 'underline');
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === 'a') {
+      ev.preventDefault();
+      select(slide()?.elements.map((e) => e.id) ?? []);
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === 'c' && selected.length > 0) {
+      copySelected();
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === 'x' && selected.length > 0 && !readOnly) {
+      copySelected();
+      deleteSelected();
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === 'v' && clipboard.length > 0 && !readOnly) {
+      ev.preventDefault();
+      paste();
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === 'd' && !readOnly) {
+      ev.preventDefault();
+      if (selected.length > 0) {
+        copySelected();
+        paste();
+      } else duplicateSlide(currentSlide);
+    }
+  });
+
+  // --- slide list ----------------------------------------------------------------
+
+  let dragSlide: string | null = null;
+  const thumbCache = new Map<string, { key: string; node: HTMLElement }>();
+  const narrow = window.matchMedia('(max-width: 700px)');
+  narrow.addEventListener('change', () => renderThumbs());
+
+  function renderThumbs(): void {
+    const d = deck();
+    if (!d) return;
+    if (dragSlide) return; // changing the list would end the drag; dragend draws it
+    const THUMB_W = narrow.matches ? 88 : 176;
+    const k = THUMB_W / d.width;
+    const seen = new Set<string>();
+    const nodes: HTMLElement[] = [];
+    d.slides.forEach((s, i) => {
+      seen.add(s.id);
+      const key = JSON.stringify([s, d.theme, d.width, d.height, THUMB_W, readOnly]);
+      // A slide keeps its list entry for good - someone may be pressing or
+      // dragging it - and only the picture in it is drawn again.
+      let entry = thumbCache.get(s.id);
+      if (!entry) {
+        const node = el('div', 'sl-thumb');
+        node.dataset.slide = s.id;
+        node.tabIndex = 0;
+        const actions = el('div', 'sl-thumb-actions');
+        actions.append(
+          button('⧉', 'sl-mini', (ev) => {
+            ev.stopPropagation();
+            duplicateSlide(s.id);
+          }, 'Duplicate slide'),
+          button('✕', 'sl-mini', (ev) => {
+            ev.stopPropagation();
+            deleteSlide(s.id);
+          }, 'Delete slide'),
+        );
+        node.append(el('span', 'sl-thumb-num'), el('div', 'sl-thumb-frame'), el('div', 'sl-thumb-dots'), actions);
+        entry = { key: '', node };
+        thumbCache.set(s.id, entry);
+      }
+      if (entry.key !== key) {
+        entry.key = key;
+        entry.node.draggable = !readOnly;
+        const frame = entry.node.querySelector<HTMLElement>('.sl-thumb-frame')!;
+        frame.style.width = `${THUMB_W}px`;
+        frame.style.height = `${d.height * k}px`;
+        const view = renderSlide(d, s);
+        view.style.transform = `scale(${k})`;
+        frame.replaceChildren(view);
+      }
+      entry.node.querySelector('.sl-thumb-num')!.textContent = String(i + 1);
+      entry.node.classList.toggle('sl-current', s.id === currentSlide);
+      entry.node.classList.toggle('sl-hidden', !!s.hidden);
+      const dots = entry.node.querySelector('.sl-thumb-dots')!;
+      dots.textContent = '';
+      for (const p of others.values()) {
+        if (p.slide !== s.id) continue;
+        const dot = el('span', 'sl-dot');
+        dot.style.background = p.color || '#888';
+        dot.title = p.name || 'Anonymous';
+        dots.appendChild(dot);
+      }
+      nodes.push(entry.node);
+    });
+    for (const id of thumbCache.keys()) if (!seen.has(id)) thumbCache.delete(id);
+    const same = thumbs.children.length === nodes.length && nodes.every((n, i) => thumbs.children[i] === n);
+    if (!same) thumbs.replaceChildren(...nodes);
+  }
+
+  thumbs.addEventListener('click', (ev) => {
+    const node = (ev.target as HTMLElement).closest<HTMLElement>('.sl-thumb');
+    if (node?.dataset.slide) selectSlide(node.dataset.slide);
+  });
+  thumbs.addEventListener('keydown', (ev) => {
+    const node = (ev.target as HTMLElement).closest<HTMLElement>('.sl-thumb');
+    if (node?.dataset.slide && (ev.key === 'Enter' || ev.key === ' ')) {
+      ev.preventDefault();
+      selectSlide(node.dataset.slide);
+    }
+  });
+  thumbs.addEventListener('dragstart', (ev) => {
+    const node = (ev.target as HTMLElement).closest<HTMLElement>('.sl-thumb');
+    dragSlide = node?.dataset.slide ?? null;
+    ev.dataTransfer?.setData('text/plain', dragSlide ?? '');
+  });
+  thumbs.addEventListener('dragover', (ev) => {
+    if (!dragSlide) return;
+    ev.preventDefault();
+    const node = (ev.target as HTMLElement).closest<HTMLElement>('.sl-thumb');
+    for (const n of thumbs.querySelectorAll('.sl-drop-before, .sl-drop-after')) n.classList.remove('sl-drop-before', 'sl-drop-after');
+    if (node) {
+      const r = node.getBoundingClientRect();
+      node.classList.add(ev.clientY < r.top + r.height / 2 ? 'sl-drop-before' : 'sl-drop-after');
+    }
+  });
+  thumbs.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+    const node = (ev.target as HTMLElement).closest<HTMLElement>('.sl-thumb');
+    for (const n of thumbs.querySelectorAll('.sl-drop-before, .sl-drop-after')) n.classList.remove('sl-drop-before', 'sl-drop-after');
+    const d = deck();
+    const id = dragSlide;
+    dragSlide = null;
+    if (!d || !node?.dataset.slide || !id || node.dataset.slide === id) return;
+    const r = node.getBoundingClientRect();
+    let to = d.slideIndex(node.dataset.slide) + (ev.clientY < r.top + r.height / 2 ? 0 : 1);
+    if (d.slideIndex(id) < to) to--; // the index counts without the moved slide
+    local({ type: 'moveSlide', slide: id, index: to });
+  });
+  thumbs.addEventListener('dragend', () => {
+    dragSlide = null;
+    renderThumbs();
+  });
+
+  // --- title ---------------------------------------------------------------------
+
+  titleInput.addEventListener('change', () => {
+    const v = titleInput.value.trim();
+    if (deck() && v !== deck()!.title) local({ type: 'setDeck', deck: { title: v } });
+  });
+
+  // --- render --------------------------------------------------------------------
+
+  function updateTools(): void {
+    const d = deck();
+    const els = selectedElements();
+    const has = els.length > 0;
+    for (const b of [frontBtn, backBtn, deleteBtn]) b.disabled = !has || readOnly;
+    const first = els[0];
+    const texty = els.some((e) => e.type === 'text' || e.type === 'shape');
+    undoBtn.disabled = !collab?.canUndo();
+    redoBtn.disabled = !collab?.canRedo();
+    const withText = els.filter((e) => e.text && boxText(e.text) !== '');
+    formatButtons.forEach((b, i) => {
+      b.disabled = readOnly || (!editor && withText.length === 0);
+      const on = editor
+        ? editor.formats().has(FORMATS[i])
+        : withText.length > 0 && withText.every((e) => formatsOfRange(e.text!, 0, e.text!.text.length - 1, d!.pool).has(FORMATS[i]));
+      b.setAttribute('aria-pressed', String(on));
+    });
+    fillInput.input.disabled = !els.some((e) => e.type === 'shape') || readOnly;
+    strokeInput.input.disabled = !els.some((e) => e.type === 'shape' || e.type === 'line') || readOnly;
+    textColorInput.input.disabled = !texty || readOnly;
+    sizeSelect.disabled = !texty || readOnly;
+    alignSelect.disabled = !texty || readOnly;
+    if (first) {
+      setColor(fillInput.input, first.fill || d?.theme.accent || '#4a6cf7');
+      setColor(strokeInput.input, first.stroke || '#333333');
+      setColor(textColorInput.input, first.color || d?.theme.textColor || '#1a2230');
+      const size = String(first.fontSize || 36);
+      if (![...sizeSelect.options].some((o) => o.value === size)) sizeSelect.add(new Option(size, size));
+      sizeSelect.value = size;
+      alignSelect.value = first.align || (first.type === 'shape' ? 'center' : 'left');
+    }
+    setColor(bgInput.input, slide()?.background || d?.theme.background || '#ffffff');
+    countEl.textContent = d ? `Slide ${d.slideIndex(currentSlide) + 1} of ${d.slides.length}` : '';
+  }
+
+  // While typing, the thumbnails follow a moment later: drawing them all for
+  // every keystroke would be felt in a long deck.
+  let thumbsTimer: ReturnType<typeof setTimeout> | null = null;
+  function renderThumbsSoon(): void {
+    if (thumbsTimer) return;
+    thumbsTimer = setTimeout(() => {
+      thumbsTimer = null;
+      renderThumbs();
+    }, 120);
+  }
+
+  let lastIndex = 0;
+  function renderAll(soon = false): void {
+    const d = deck();
+    if (!d) return;
+    if (!d.slideById(currentSlide)) {
+      // Someone deleted the slide on screen: show the one in its place.
+      currentSlide = d.slides[Math.min(lastIndex, d.slides.length - 1)]?.id ?? '';
+    }
+    lastIndex = Math.max(0, d.slideIndex(currentSlide));
+    const s = slide();
+    if (s) selected = selected.filter((id) => s.elements.some((e) => e.id === id));
+    if (document.activeElement !== titleInput) titleInput.value = d.title;
+    document.title = `${d.title || padId} — Presentation`;
+    if (soon) renderThumbsSoon();
+    else renderThumbs();
+    renderCanvas();
+    fit();
+    syncNotes();
+    updateTools();
+  }
+
+  // --- connection ----------------------------------------------------------------
+
+  function init(data: SlidesVarsData): void {
+    const deckObj = Deck.fromData(data.deck);
+    // Edits the server had not confirmed when it started the deck over.
+    const carried = collab?.unconfirmed();
+    collab?.disconnected();
+    stopEditing();
+    collab = new SlidesCollabClient(deckObj, data.head, data.epoch, transport, data.userId);
+    me = data.userId;
+    readOnly = data.readonly;
+    root.classList.toggle('sl-readonly', readOnly);
+    titleInput.readOnly = readOnly;
+    notes.readOnly = readOnly;
+    addSlideBtn.hidden = readOnly;
+    tools.hidden = readOnly;
+    connEl.textContent = readOnly ? 'Read only' : 'Saved';
+    if (!currentSlide || !deckObj.slideById(currentSlide)) currentSlide = deckObj.slides[0]?.id ?? '';
+    renderAll();
+    collab.onChange = (remote) => renderAll(!remote);
+    if (carried && carried.ops.length > 0 && !readOnly) {
+      const lost = collab.requeue(carried);
+      if (lost > 0) flash(`The presentation was replaced on the server; ${lost} of your last changes no longer fit.`);
+    }
+    sendPresence();
+  }
+
+  const token = (): string => {
+    const legacy = Cookies.get('token');
+    return legacy != null && padutils.isValidAuthorToken(legacy) ? legacy : '';
+  };
+  const sendClientReady = (reconnect: boolean): void => {
+    socket.emit('message', {
+      component: 'slides',
+      type: 'CLIENT_READY',
+      padId,
+      token: token(),
+      userInfo: { colorId: null, name: null },
+      ...(reconnect && collab ? { reconnect: true, client_rev: collab.rev, deckEpoch: collab.epoch } : {}),
+    });
+  };
+  socket.on('connect', () => sendClientReady(false));
+  // Ask for the deck again, keeping what is not confirmed (see init).
+  const startOver = (): void => {
+    collab?.disconnected();
+    sendClientReady(false);
+  };
+  socket.on('reconnect', () => sendClientReady(true));
+  socket.on('disconnect', () => {
+    collab?.disconnected();
+    // Who is still there, they say themselves once this client is back.
+    others.clear();
+    renderAll();
+    connEl.textContent = 'Reconnecting… your changes are kept.';
+  });
+  socket.on('reconnect_failed', () => {
+    connEl.textContent = 'Offline.';
+  });
+  window.addEventListener('beforeunload', (e) => {
+    if (collab?.hasPending()) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  socket.on('message', (msg: { type?: string; data?: any; disconnect?: unknown }) => {
+    if (!msg || typeof msg !== 'object') return;
+    if (typeof msg.disconnect === 'string') {
+      collab?.disconnected();
+      connEl.textContent = 'Disconnected by the server.';
+      return;
+    }
+    if (msg.type === 'SLIDES_VARS') {
+      init(msg.data as SlidesVarsData);
+      return;
+    }
+    if (msg.type !== 'COLLABROOM' || !msg.data) return;
+    const d = msg.data;
+    switch (d.type) {
+      case 'ACCEPT_SLIDES_OP':
+        collab?.onAccept(d.newRev, d.cid);
+        if (collab && !collab.hasPending()) connEl.textContent = 'Saved';
+        break;
+      case 'REJECT_SLIDES_OP':
+        collab?.onReject(d.cid);
+        flash('The server refused a change; it was undone.');
+        break;
+      case 'NEW_SLIDES_OP':
+        try {
+          collab?.onRemote(d.op as Op, d.newRev);
+        } catch (err) {
+          console.error('slides op failed, loading the deck again', err);
+          startOver();
+        }
+        break;
+      case 'SLIDES_CAUGHT_UP':
+        connEl.textContent = 'Saved';
+        collab?.resume();
+        if (collab?.hasPending()) connEl.textContent = 'Saving…';
+        sendPresence();
+        break;
+      case 'USER_NEWINFO':
+        // Someone came (back): tell them where this client is.
+        sendPresence();
+        break;
+      case 'SLIDES_PRESENCE': {
+        const p = d as Presence;
+        if (p.userId === me) break;
+      others.set(p.userId, { ...p, selected: p.selected ?? [] });
+        renderThumbs();
+        renderCanvas();
+        break;
+      }
+      case 'USER_LEAVE':
+        if (d.userInfo?.userId && others.delete(d.userInfo.userId)) {
+          renderThumbs();
+          renderCanvas();
+        }
+        break;
+      case 'SLIDES_RELOAD':
+        startOver();
+        break;
+      case 'SLIDES_WRONG_TYPE':
+        root.innerHTML = '';
+        root.appendChild(wrongType(padId, String(d.documentType ?? '')));
+        socket.disconnect();
+        break;
+    }
+  });
+}
+
+// --- small DOM helpers -------------------------------------------------------------
+
+function el(tag: string, cls: string): HTMLElement {
+  const e = document.createElement(tag);
+  e.className = cls;
+  return e;
+}
+
+function button(label: string, cls: string, onClick: (ev: MouseEvent) => void, title?: string): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = cls;
+  b.textContent = label;
+  if (title) {
+    b.title = title;
+    b.setAttribute('aria-label', title);
+  }
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function menu(label: string, items: Array<[string, string]>, onPick: (value: string) => void): HTMLElement {
+  const wrap = el('div', 'sl-menu');
+  const b = button(`${label} ▾`, 'sl-btn', () => {
+    list.hidden = !list.hidden;
+  });
+  b.setAttribute('aria-haspopup', 'menu');
+  const list = el('div', 'sl-menu-list');
+  list.setAttribute('role', 'menu');
+  list.hidden = true;
+  for (const [value, name] of items) {
+    const item = button(name, 'sl-menu-item', () => {
+      list.hidden = true;
+      onPick(value);
+    });
+    item.setAttribute('role', 'menuitem');
+    list.appendChild(item);
+  }
+  document.addEventListener('pointerdown', (ev) => {
+    if (!wrap.contains(ev.target as Node)) list.hidden = true;
+  });
+  wrap.append(b, list);
+  return wrap;
+}
+
+function colorInput(label: string, short: string, onPick: (v: string) => void): { wrap: HTMLElement; input: HTMLInputElement } {
+  const wrap = document.createElement('label');
+  wrap.className = 'sl-color';
+  wrap.title = label;
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.setAttribute('aria-label', label);
+  input.addEventListener('change', () => onPick(input.value));
+  const span = el('span', 'sl-color-label');
+  span.textContent = short;
+  wrap.append(input, span);
+  return { wrap, input };
+}
+
+function setColor(input: HTMLInputElement, v: string): void {
+  if (/^#[0-9a-fA-F]{6}$/.test(v)) input.value = v.toLowerCase();
+  else if (/^#[0-9a-fA-F]{3}$/.test(v)) input.value = `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`.toLowerCase();
+}
+
+function wrongType(padId: string, type: string): HTMLElement {
+  const box = el('div', 'sl-wrong');
+  const h = document.createElement('h1');
+  h.textContent = 'This name is taken';
+  const p = document.createElement('p');
+  p.textContent = `"${padId}" is ${type === 'sheet' ? 'a spreadsheet' : 'a text pad'}, not a presentation.`;
+  const a = document.createElement('a');
+  a.href = `../${type === 'sheet' ? 's' : 'p'}/${encodeURIComponent(padId)}`;
+  a.textContent = 'Open it';
+  box.append(h, p, a);
+  return box;
+}

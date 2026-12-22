@@ -37,6 +37,8 @@ func (h *esbuildDevHMR) bundleFromPath(requestPath string) *devBundleState {
 		return h.bundles["timeslider"]
 	case strings.Contains(requestPath, "sheet"):
 		return h.bundles["sheet"]
+	case strings.Contains(requestPath, "slides"):
+		return h.bundles["slides"]
 	default:
 		return h.bundles["pad"]
 	}
@@ -193,6 +195,7 @@ func startEsbuildDevHMR(store *lib.InitStore) (*esbuildDevHMR, error) {
 		{name: "welcome", entryPoint: "./src/welcome.js"},
 		{name: "timeslider", entryPoint: "./src/timeslider.js"},
 		{name: "sheet", entryPoint: "./src/sheet.entry.ts"},
+		{name: "slides", entryPoint: "./src/slides.entry.ts"},
 	}
 
 	for _, spec := range specs {

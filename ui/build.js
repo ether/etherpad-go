@@ -338,6 +338,7 @@ const results = await Promise.allSettled([
   // entryPoints object form so the output is sheet.js (matches /js/sheet/assets/sheet.js
   // served by lib/api/pad/sheetFrontend.go), not sheet.entry.js.
   esbuild.build({ ...esbuildOpts, entryPoints: { sheet: "./src/sheet.entry.ts" }, outdir: '../assets/js/sheet/assets', alias, loader: loaders, logLevel: 'info' }),
+  esbuild.build({ ...esbuildOpts, entryPoints: { slides: "./src/slides.entry.ts" }, outdir: '../assets/js/slides/assets', alias, loader: loaders, logLevel: 'info' }),
   // CSS bundles
   ...cssBundles.map(async ({servedAt, ...bundle}) => {
     const result = await esbuild.build({ ...esbuildOpts, ...bundle, external: cssExternal, loader: loaders, logLevel: 'info' });

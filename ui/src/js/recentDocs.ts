@@ -4,14 +4,14 @@
 
 export interface RecentDoc {
   name: string;
-  type: 'p' | 's'; // pad | sheet
+  type: 'p' | 's' | 'd'; // pad | sheet | presentation (deck)
   ts: number;
 }
 
 const KEY = 'ep_recentDocs';
 const MAX = 20;
 
-export function recordRecent(type: 'p' | 's', name: string): void {
+export function recordRecent(type: 'p' | 's' | 'd', name: string): void {
   if (!name) return;
   try {
     const list = listRecent().filter((d) => !(d.type === type && d.name === name));
@@ -32,7 +32,7 @@ export function listRecent(): RecentDoc[] {
       (d): d is RecentDoc =>
         !!d && typeof d === 'object' &&
         typeof (d as RecentDoc).name === 'string' &&
-        ((d as RecentDoc).type === 'p' || (d as RecentDoc).type === 's') &&
+        ((d as RecentDoc).type === 'p' || (d as RecentDoc).type === 's' || (d as RecentDoc).type === 'd') &&
         Number.isFinite((d as RecentDoc).ts),
     );
   } catch {
@@ -41,9 +41,9 @@ export function listRecent(): RecentDoc[] {
 }
 
 // recordCurrentDoc records the doc the current page shows, derived from the
-// /p/<name> or /s/<name> URL. Call from the pad/sheet entry points.
+// /p/<name>, /s/<name> or /d/<name> URL. Call from the pad/sheet entry points.
 export function recordCurrentDoc(): void {
-  const m = /\/(p|s)\/([^/?#]+)/.exec(location.pathname);
+  const m = /\/(p|s|d)\/([^/?#]+)/.exec(location.pathname);
   if (!m) return;
   let name = m[2];
   try {
@@ -51,5 +51,5 @@ export function recordCurrentDoc(): void {
   } catch {
     // malformed percent-encoding: keep the raw segment, never block editor boot
   }
-  recordRecent(m[1] as 'p' | 's', name);
+  recordRecent(m[1] as 'p' | 's' | 'd', name);
 }
