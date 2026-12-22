@@ -7,7 +7,8 @@
 import { compose } from '../Changeset';
 import { Deck, cloneElement, cloneSlide, internOp, withPool, type Op } from './model';
 import { RemotePass, sameText } from './rebase';
-import { boxText, convertChangeset, convertText, editChangeset } from './text';
+import { convertChangeset, convertText } from '../codePoints';
+import { boxText, editChangeset } from './text';
 import { invertOp } from './undo';
 
 export interface SlidesTransport {

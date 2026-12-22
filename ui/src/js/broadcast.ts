@@ -25,6 +25,7 @@
 import {makeCSSManager} from './cssmanager';
 import {domline} from './domline';
 import AttribPool from './AttributePool';
+import {Placeholders} from './codePoints';
 import {compose, deserializeOps, inverse, isIdentity, moveOpsToNewPool, mutateAttributionLines, mutateTextLines, splitAttributionLines, splitTextLines, unpack} from './Changeset';
 import attributes from './attributes';
 import {linestylefilter} from './linestylefilter';
@@ -48,20 +49,26 @@ export const loadBroadcastJS = (socket, sendSocketMsg, fireWhenAllScriptsAreLoad
     }
   };
 
+  // Lines and changesets are kept with placeholders for characters that take
+  // two UTF-16 units; lineToElement puts the characters back.
+  const placeholders = new Placeholders();
+  const initialText = placeholders.encode(clientVars.collab_client_vars.initialAttributedText.text);
+
   const padContents = {
     currentRevision: clientVars.collab_client_vars.rev,
     currentTime: clientVars.collab_client_vars.time,
     currentLines:
-        splitTextLines(clientVars.collab_client_vars.initialAttributedText.text),
+        splitTextLines(initialText),
     currentDivs: null,
     // to be filled in once the dom loads
     apool: (new AttribPool()).fromJsonable(clientVars.collab_client_vars.apool),
     alines: splitAttributionLines(
         clientVars.collab_client_vars.initialAttributedText.attribs,
-        clientVars.collab_client_vars.initialAttributedText.text),
+        initialText),
 
     // generates an element containing HTML for a line
     lineToElement(line, aline) {
+      ({text: line, attribs: aline} = placeholders.decodeLine(line, aline));
       const element = document.createElement('div');
       const emptyLine = (line === '\n');
       const domInfo = domline.createDomLine(!emptyLine, true);
@@ -402,9 +409,9 @@ export const loadBroadcastJS = (socket, sendSocketMsg, fireWhenAllScriptsAreLoad
         if (aend > data.actualEndNum - 1) aend = data.actualEndNum - 1;
         // debugLog("adding changeset:", astart, aend);
         const forwardcs =
-            moveOpsToNewPool(data.forwardsChangesets[i], pool, padContents.apool);
+            moveOpsToNewPool(placeholders.encodeChangeset(data.forwardsChangesets[i]), pool, padContents.apool);
         const backwardcs =
-            moveOpsToNewPool(data.backwardsChangesets[i], pool, padContents.apool);
+            moveOpsToNewPool(placeholders.encodeChangeset(data.backwardsChangesets[i]), pool, padContents.apool);
         window.revisionInfo.addChangeset(astart, aend, forwardcs, backwardcs, data.timeDeltas[i]);
       }
       if (callback) callback(start - 1, start + data.forwardsChangesets.length * granularity - 1);
@@ -414,11 +421,12 @@ export const loadBroadcastJS = (socket, sendSocketMsg, fireWhenAllScriptsAreLoad
         obj = obj.data;
 
         if (obj.type === 'NEW_CHANGES') {
+          const received = placeholders.encodeChangeset(obj.changeset);
           const changeset = moveOpsToNewPool(
-              obj.changeset, (new AttribPool()).fromJsonable(obj.apool), padContents.apool);
+              received, (new AttribPool()).fromJsonable(obj.apool), padContents.apool);
 
           let changesetBack = inverse(
-              obj.changeset, padContents.currentLines, padContents.alines, padContents.apool);
+              received, padContents.currentLines, padContents.alines, padContents.apool);
 
           changesetBack = moveOpsToNewPool(
               changesetBack, (new AttribPool()).fromJsonable(obj.apool), padContents.apool);
