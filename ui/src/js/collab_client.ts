@@ -25,6 +25,7 @@
 import {chat} from './chat';
 import {editorBus} from './core/EventBus';
 import {browserFlags as browser} from './browser_flags';
+import {ServerText, convertText} from './codePoints';
 import {stampAuthorOnInserts} from './stampAuthorOnInserts';
 
 // Dependency fill on init. This exists for `pad.socket` only.
@@ -49,6 +50,9 @@ export const getCollabClient = (ace2editor, serverVars, initialUserInfo, options
 
   const userId = initialUserInfo.userId;
   // var socket;
+  // Changesets are measured in code points on the server, in UTF-16 here.
+  const serverText = new ServerText(serverVars.initialAttributedText.text);
+
   // The editor can build a changeset before CLIENT_VARS has told it who the
   // author is; such an insert carries no author and the server rejects it
   // (badChangeset). The collab client only exists after CLIENT_VARS, so userId
@@ -56,6 +60,7 @@ export const getCollabClient = (ace2editor, serverVars, initialUserInfo, options
   const prepareUserChangeset = () => {
     const data = editor.prepareUserChangeset();
     if (data.changeset) {
+      data.changeset = serverText.send(data.changeset, data.apool);
       const stamped = stampAuthorOnInserts(data.changeset, data.apool, userId);
       data.changeset = stamped.changeset;
       data.apool = stamped.apool;
@@ -153,8 +158,15 @@ export const getCollabClient = (ace2editor, serverVars, initialUserInfo, options
     }
   };
 
-  const acceptCommit = () => {
+  // What was sent is part of the server's text now.
+  const applyCommitToBase = () => {
     editor.applyPreparedChangesetToBase();
+    const correction = serverText.accepted();
+    if (correction) editor.applyChangesToBase(correction, '', null);
+  };
+
+  const acceptCommit = () => {
+    applyCommitToBase();
     setStateIdle();
     try {
       callbacks.onInternalAction('commitAcceptedByServer');
@@ -229,7 +241,7 @@ export const getCollabClient = (ace2editor, serverVars, initialUserInfo, options
           return;
         }
         rev = newRev;
-        editor.applyChangesToBase(changeset, author, apool);
+        editor.applyChangesToBase(serverText.receive(changeset, apool), author, apool);
       });
     } else if (msg.type === 'ACCEPT_COMMIT') {
       serverMessageTaskQueue.enqueue(() => {
@@ -269,7 +281,7 @@ export const getCollabClient = (ace2editor, serverVars, initialUserInfo, options
         if (author === pad.getUserId()) {
           acceptCommit();
         } else {
-          editor.applyChangesToBase(changeset, author, apool);
+          editor.applyChangesToBase(serverText.receive(changeset, apool), author, apool);
         }
         if (newRev === headRev) {
           // Once we have applied all pending revisions, make everything normal
@@ -445,7 +457,7 @@ export const getCollabClient = (ace2editor, serverVars, initialUserInfo, options
     if (committing && stateMessage) {
       obj.committedChangeset = stateMessage.changeset;
       obj.committedChangesetAPool = stateMessage.apool;
-      editor.applyPreparedChangesetToBase();
+      applyCommitToBase();
     }
     const userChangesData = prepareUserChangeset();
     if (userChangesData.changeset) {
@@ -525,7 +537,7 @@ export const getCollabClient = (ace2editor, serverVars, initialUserInfo, options
   tellAceActiveAuthorInfo(initialUserInfo);
 
   editor.setProperty('userAuthor', userId);
-  editor.setBaseAttributedText(serverVars.initialAttributedText, serverVars.apool);
+  editor.setBaseAttributedText(convertText(serverVars.initialAttributedText, 'units'), serverVars.apool);
   editor.setUserChangeNotificationCallback(handleUserChanges);
 
   setUpSocket();

@@ -3,7 +3,8 @@ import { Deck, internOp, newSlide, withPool, type ElementPatch, type Op } from '
 import { transform } from './rebase';
 import { SlidesCollabClient, convertOp } from './slidesCollabClient';
 import { invertOp } from './undo';
-import { boxText, convertChangeset, editChangeset, formatChangeset, formatsForInsert, formatsOfRange, moveCaret, replaceChangeset, runs, withoutForeignAuthors } from './text';
+import { convertChangeset } from '../codePoints';
+import { boxText, editChangeset, formatChangeset, formatsForInsert, formatsOfRange, moveCaret, replaceChangeset, runs, withoutForeignAuthors } from './text';
 
 // A server like lib/slides: it rebases an op past everything stored since
 // its base (transform, with the same tie-break the Go server uses), numbers

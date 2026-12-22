@@ -11,7 +11,7 @@
 import AttributePool from '../AttributePool';
 import { applyToAText, makeAText } from '../Changeset';
 import type { AText } from '../types/AText';
-import { convertText } from './text';
+import { convertText } from '../codePoints';
 
 export type ElementType = 'text' | 'shape' | 'image' | 'line';
 
