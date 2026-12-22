@@ -63,6 +63,7 @@ export function readText(root: Node): string {
 
 export class SlideTextEditor {
   private shown = ''; // the text on screen after the last sync
+  private drawn = ''; // the same with its attributes; '' when the browser changed it
   private composing = false;
   private next: { start: number; end: number } | null = null;
   // Formats switched on or off with only a caret, for what is typed next.
@@ -114,8 +115,12 @@ export class SlideTextEditor {
   // sync shows the deck's text after it changed, here or elsewhere.
   sync(): void {
     if (this.composing) return; // drawing now would end the composition
-    const now = boxText(this.host.text());
-    const sel = this.next ?? this.selection();
+    const t = this.host.text();
+    // Nothing new, such as a confirmation from the server: leave the
+    // selection alone, someone may be extending it.
+    if (!this.next && t && this.drawn === t.text + t.attribs) return;
+    const now = boxText(t);
+    const sel = this.next ?? this.directed();
     const moved = this.next !== null;
     this.next = null;
     const before = this.shown;
@@ -147,7 +152,7 @@ export class SlideTextEditor {
       this.host.onSelection();
       return;
     }
-    this.next = sel;
+    this.next = this.directed();
     this.host.commit(formatChangeset(t, sel.start, sel.end, format, !now.has(format), this.host.pool()));
   }
 
@@ -155,6 +160,7 @@ export class SlideTextEditor {
     const t = this.host.text();
     renderText(this.el, t, this.host.pool());
     this.shown = boxText(t);
+    this.drawn = t ? t.text + t.attribs : '';
   }
 
   private keydown(ev: KeyboardEvent): void {
@@ -238,6 +244,7 @@ export class SlideTextEditor {
     const t = this.host.text();
     if (!t) return;
     const edited = readText(this.el);
+    this.drawn = '';
     const sel = this.selection();
     if (edited === this.shown) {
       this.sync();
@@ -281,12 +288,25 @@ export class SlideTextEditor {
     return start === null || end === null ? null : { start, end };
   }
 
+  // directed is the selection from where it began to where it is moving, so
+  // that putting it back does not turn it round.
+  private directed(): { start: number; end: number } | null {
+    const sel = this.el.ownerDocument.getSelection();
+    if (!sel?.anchorNode || !sel.focusNode) return null;
+    const start = this.offsetOf(sel.anchorNode, sel.anchorOffset);
+    const end = this.offsetOf(sel.focusNode, sel.focusOffset);
+    return start === null || end === null ? null : { start, end };
+  }
+
   private offsetOf(node: Node, offset: number): number | null {
     if (!this.el.contains(node)) return null;
     const lines = Array.from(this.el.childNodes);
     const startOf = (i: number): number => lines.slice(0, i).reduce((n, l) => n + (l.textContent ?? '').length + 1, 0);
-    const clamp = (n: number): number => Math.min(n, this.shown.length);
-    if (node === this.el) return clamp(offset >= lines.length ? this.shown.length : startOf(offset));
+    // The text as it is in the DOM now: longer than `shown` when an input
+    // method has just added to it.
+    const length = Math.max(0, startOf(lines.length) - 1);
+    const clamp = (n: number): number => Math.min(n, length);
+    if (node === this.el) return clamp(offset >= lines.length ? length : startOf(offset));
     const i = lines.findIndex((l) => l.contains(node));
     const pre = this.el.ownerDocument.createRange();
     pre.setStart(lines[i], 0);

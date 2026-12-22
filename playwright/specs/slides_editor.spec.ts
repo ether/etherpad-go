@@ -32,7 +32,7 @@ test.describe('Presentation editor', () => {
     await page.keyboard.type('fourth');
     expect(await lines(page, 'title')).toEqual(['Hello 😀 world', 'second', '', 'fourth']);
     await page.keyboard.press('Backspace');
-    await page.keyboard.press('Shift+Home');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowLeft'); // Shift+Home does not select on macOS
     await page.keyboard.press('Control+b');
     await expect(textOf(page, 'title').locator('span', { hasText: 'fourt' })).toHaveCSS('font-weight', '700');
     await expect(page.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-pressed', 'true');
@@ -49,6 +49,22 @@ test.describe('Presentation editor', () => {
     await expect(textOf(page, 'title').locator('span', { hasText: 'fourt' })).toHaveCSS('font-weight', '700');
   });
 
+  test('text from an input method lands at the caret, and typing goes on after it', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'composes through the DevTools protocol; Firefox does for the emoji above');
+    await open(page, newId());
+    await element(page, 'title').click();
+    await page.keyboard.type('ab');
+    await page.keyboard.press('ArrowLeft');
+    const cdp = await page.context().newCDPSession(page);
+    for (const text of ['に', 'にほ', 'にほん']) await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    await cdp.send('Input.insertText', { text: '日本' });
+    await page.keyboard.type('!');
+    expect(await lines(page, 'title')).toEqual(['a日本!b']);
+    await saved(page);
+    await page.reload();
+    await expect.poll(() => lines(page, 'title')).toEqual(['a日本!b']);
+  });
+
   test('two people type in the same box, each keeping their caret', async ({ page, browser }) => {
     const id = newId();
     await open(page, id);
@@ -61,7 +77,7 @@ test.describe('Presentation editor', () => {
     await element(other, 'title').click();
     await element(other, 'title').click();
     await expect(textOf(other, 'title')).toBeFocused();
-    await other.keyboard.press('Home');
+    for (let i = 0; i < 6; i++) await other.keyboard.press('ArrowLeft');
     await Promise.all([other.keyboard.type('start ', { delay: 25 }), page.keyboard.type(' end', { delay: 30 })]);
     await expect(textOf(page, 'title')).toHaveText('start middle end');
     await expect(textOf(other, 'title')).toHaveText('start middle end');

@@ -850,6 +850,7 @@ export function startSlidesEditor(root: HTMLElement): void {
 
   // --- slide list ----------------------------------------------------------------
 
+  let dragSlide: string | null = null;
   const thumbCache = new Map<string, { key: string; node: HTMLElement }>();
   const narrow = window.matchMedia('(max-width: 700px)');
   narrow.addEventListener('change', () => renderThumbs());
@@ -857,6 +858,7 @@ export function startSlidesEditor(root: HTMLElement): void {
   function renderThumbs(): void {
     const d = deck();
     if (!d) return;
+    if (dragSlide) return; // changing the list would end the drag; dragend draws it
     const THUMB_W = narrow.matches ? 88 : 176;
     const k = THUMB_W / d.width;
     const seen = new Set<string>();
@@ -864,36 +866,37 @@ export function startSlidesEditor(root: HTMLElement): void {
     d.slides.forEach((s, i) => {
       seen.add(s.id);
       const key = JSON.stringify([s, d.theme, d.width, d.height, THUMB_W, readOnly]);
+      // A slide keeps its list entry for good - someone may be pressing or
+      // dragging it - and only the picture in it is drawn again.
       let entry = thumbCache.get(s.id);
-      if (!entry || entry.key !== key) {
+      if (!entry) {
         const node = el('div', 'sl-thumb');
         node.dataset.slide = s.id;
         node.tabIndex = 0;
-        node.draggable = !readOnly;
-        const num = el('span', 'sl-thumb-num');
-        const frame = el('div', 'sl-thumb-frame');
+        const actions = el('div', 'sl-thumb-actions');
+        actions.append(
+          button('⧉', 'sl-mini', (ev) => {
+            ev.stopPropagation();
+            duplicateSlide(s.id);
+          }, 'Duplicate slide'),
+          button('✕', 'sl-mini', (ev) => {
+            ev.stopPropagation();
+            deleteSlide(s.id);
+          }, 'Delete slide'),
+        );
+        node.append(el('span', 'sl-thumb-num'), el('div', 'sl-thumb-frame'), el('div', 'sl-thumb-dots'), actions);
+        entry = { key: '', node };
+        thumbCache.set(s.id, entry);
+      }
+      if (entry.key !== key) {
+        entry.key = key;
+        entry.node.draggable = !readOnly;
+        const frame = entry.node.querySelector<HTMLElement>('.sl-thumb-frame')!;
         frame.style.width = `${THUMB_W}px`;
         frame.style.height = `${d.height * k}px`;
         const view = renderSlide(d, s);
         view.style.transform = `scale(${k})`;
-        frame.appendChild(view);
-        const dots = el('div', 'sl-thumb-dots');
-        const actions = el('div', 'sl-thumb-actions');
-        if (!readOnly) {
-          actions.append(
-            button('⧉', 'sl-mini', (ev) => {
-              ev.stopPropagation();
-              duplicateSlide(s.id);
-            }, 'Duplicate slide'),
-            button('✕', 'sl-mini', (ev) => {
-              ev.stopPropagation();
-              deleteSlide(s.id);
-            }, 'Delete slide'),
-          );
-        }
-        node.append(num, frame, dots, actions);
-        entry = { key, node };
-        thumbCache.set(s.id, entry);
+        frame.replaceChildren(view);
       }
       entry.node.querySelector('.sl-thumb-num')!.textContent = String(i + 1);
       entry.node.classList.toggle('sl-current', s.id === currentSlide);
@@ -910,7 +913,8 @@ export function startSlidesEditor(root: HTMLElement): void {
       nodes.push(entry.node);
     });
     for (const id of thumbCache.keys()) if (!seen.has(id)) thumbCache.delete(id);
-    thumbs.replaceChildren(...nodes);
+    const same = thumbs.children.length === nodes.length && nodes.every((n, i) => thumbs.children[i] === n);
+    if (!same) thumbs.replaceChildren(...nodes);
   }
 
   thumbs.addEventListener('click', (ev) => {
@@ -924,7 +928,6 @@ export function startSlidesEditor(root: HTMLElement): void {
       selectSlide(node.dataset.slide);
     }
   });
-  let dragSlide: string | null = null;
   thumbs.addEventListener('dragstart', (ev) => {
     const node = (ev.target as HTMLElement).closest<HTMLElement>('.sl-thumb');
     dragSlide = node?.dataset.slide ?? null;
@@ -955,6 +958,7 @@ export function startSlidesEditor(root: HTMLElement): void {
   });
   thumbs.addEventListener('dragend', () => {
     dragSlide = null;
+    renderThumbs();
   });
 
   // --- title ---------------------------------------------------------------------

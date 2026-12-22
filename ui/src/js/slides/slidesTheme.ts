@@ -115,6 +115,7 @@ body { margin: 0; overflow: hidden; font: 14px system-ui, -apple-system, "Segoe 
   font: calc(12px * var(--inv, 1)) system-ui, sans-serif; border-radius: 3px 3px 3px 0;
 }
 .sl-readonly .sl-canvas { cursor: default; }
+.sl-readonly .sl-thumb-actions { display: none !important; }
 .sl-wrong { margin: 15vh auto; max-width: 480px; text-align: center; }
 .sl-wrong a { color: var(--sl-accent); }
 @media (max-width: 700px) {
