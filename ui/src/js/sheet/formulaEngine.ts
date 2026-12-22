@@ -1,5 +1,6 @@
 import { HyperFormula, type ExportedChange, type ExportedCellChange } from 'hyperformula';
 import { registerExcelFunctions } from './excelFunctions';
+import { DYNAMIC_SIZE_FORMULA } from './moreFunctions';
 
 export interface CellResult {
   value: string;
@@ -32,6 +33,8 @@ export class FormulaEngine {
   // sheet, so an unchanged sheet is not loaded again.
   private names: string[] = ['Sheet1'];
   private loaded = new Map<string, string>();
+  // Formulas whose spill size depends on values, per sheet id.
+  private dynamic = new Map<number, EngineCells>();
   // version changes whenever computed values may have: charts compare it
   // instead of reading their cells again.
   version = 0;
@@ -53,6 +56,7 @@ export class FormulaEngine {
       this.hf.destroy();
       this.hf = HyperFormula.buildEmpty({ licenseKey: 'gpl-v3' });
       this.loaded.clear();
+      this.dynamic.clear();
       for (const name of names) {
         try {
           this.hf.addSheet(name);
@@ -66,6 +70,7 @@ export class FormulaEngine {
       this.version++;
     }
     const ids = this.hf.getSheetNames().map((n) => this.hf.getSheetId(n) as number);
+    const before = this.version;
     this.hf.batch(() => {
       sheets.forEach((s, i) => {
         const slot = String(i);
@@ -75,13 +80,40 @@ export class FormulaEngine {
         if (this.loaded.get(slot) === sig) return;
         this.loaded.set(slot, sig);
         this.hf.setSheetContent(ids[i], grid);
+        this.noteDynamic(ids[i], grid);
         this.version++;
       });
     });
+    if (this.version !== before) this.resizeDynamic();
     const i = names.indexOf(active);
     const next = ids[i >= 0 ? i : 0];
     if (next !== this.sheetId) this.version++;
     this.sheetId = next;
+  }
+
+  private noteDynamic(sheet: number, grid: Array<Array<string | null>>): void {
+    const found: EngineCells = [];
+    grid.forEach((cells, row) =>
+      cells.forEach((raw, col) => {
+        if (raw?.trimStart().startsWith('=') && DYNAMIC_SIZE_FORMULA.test(raw)) found.push({ row, col, raw });
+      }),
+    );
+    if (found.length > 0) this.dynamic.set(sheet, found);
+    else this.dynamic.delete(sheet);
+  }
+
+  // resizeDynamic enters the formulas whose spill size depends on values
+  // again: HyperFormula fixes the size when a formula is entered, which
+  // during loading is before the cells it reads have theirs. The second pass
+  // is for formulas that read another one's result.
+  private resizeDynamic(): void {
+    if (this.dynamic.size === 0) return;
+    const count = [...this.dynamic.values()].reduce((n, cells) => n + cells.length, 0);
+    for (let pass = 0; pass < Math.min(count, 2); pass++) {
+      for (const [sheet, cells] of this.dynamic) {
+        for (const { row, col, raw } of cells) this.hf.setCellContents({ sheet, row, col }, raw);
+      }
+    }
   }
 
   private mapType(row: number, col: number): CellResult['type'] {
@@ -115,7 +147,10 @@ export class FormulaEngine {
   // keeping the engine in sync with the collaborative workbook state (cells
   // removed by structural ops are dropped because the grid is rebuilt).
   setGrid(cells: Array<{ row: number; col: number; raw: string }>): void {
-    this.hf.setSheetContent(this.sheetId, toGrid(cells));
+    const grid = toGrid(cells);
+    this.hf.setSheetContent(this.sheetId, grid);
+    this.noteDynamic(this.sheetId, grid);
+    this.resizeDynamic();
     this.loaded.clear();
     this.version++;
   }
@@ -138,19 +173,22 @@ export class FormulaEngine {
   }
 }
 
-function toGrid(cells: Array<{ row: number; col: number; raw: string }>): string[][] {
+// toGrid lays the cells out as HyperFormula's sheet content. Cells without
+// content are null: an empty string counts as a value there and would block
+// the arrays that spill over it.
+function toGrid(cells: Array<{ row: number; col: number; raw: string }>): Array<Array<string | null>> {
   let maxRow = -1;
   let maxCol = -1;
   for (const c of cells) {
     if (c.row > maxRow) maxRow = c.row;
     if (c.col > maxCol) maxCol = c.col;
   }
-  const grid: string[][] = [];
+  const grid: Array<Array<string | null>> = [];
   for (let r = 0; r <= maxRow; r++) {
-    grid.push(new Array<string>(maxCol + 1).fill(''));
+    grid.push(new Array<string | null>(maxCol + 1).fill(null));
   }
   for (const c of cells) {
-    grid[c.row][c.col] = c.raw;
+    grid[c.row][c.col] = c.raw === '' ? null : c.raw;
   }
   return grid;
 }

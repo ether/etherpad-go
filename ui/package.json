@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@rollup/plugin-commonjs": "^29.1.2",
-    "hyperformula": "^3.5.0"
+    "hyperformula": "^3.5.0",
+    "re2js": "^2.11.0"
   }
 }
