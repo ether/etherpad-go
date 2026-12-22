@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ether/etherpad-go/lib"
+	"github.com/ether/etherpad-go/lib/api/docaccess"
 	"github.com/ether/etherpad-go/lib/sheetdoc"
 	"github.com/gofiber/fiber/v3"
 )
@@ -20,10 +21,10 @@ type historyAuthor struct {
 func SheetHistory(store *lib.InitStore) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		padId := c.Params("pad")
-		if _, err := checkGrant(c, store, padId, false); err != nil {
+		if _, err := docaccess.CheckGrant(c, store, padId, false); err != nil {
 			return err
 		}
-		padId, err := existingSheet(store, padId)
+		padId, err := docaccess.Existing(store, padId, "sheet")
 		if err != nil {
 			return err
 		}
@@ -55,10 +56,10 @@ func SheetHistory(store *lib.InitStore) fiber.Handler {
 func SheetAtRevision(store *lib.InitStore) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		padId := c.Params("pad")
-		if _, err := checkGrant(c, store, padId, false); err != nil {
+		if _, err := docaccess.CheckGrant(c, store, padId, false); err != nil {
 			return err
 		}
-		padId, err := existingSheet(store, padId)
+		padId, err := docaccess.Existing(store, padId, "sheet")
 		if err != nil {
 			return err
 		}
@@ -93,11 +94,11 @@ func RestoreSheet(store *lib.InitStore) fiber.Handler {
 			return c.Status(503).SendString("Pad temporarily unavailable")
 		}
 		defer unlock()
-		authorId, err := checkGrant(c, store, padId, true)
+		authorId, err := docaccess.CheckGrant(c, store, padId, true)
 		if err != nil {
 			return err
 		}
-		if padId, err = existingSheet(store, padId); err != nil {
+		if padId, err = docaccess.Existing(store, padId, "sheet"); err != nil {
 			return err
 		}
 		var author *string

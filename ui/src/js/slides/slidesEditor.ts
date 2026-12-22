@@ -37,6 +37,7 @@ import {
 } from './text';
 import { SlideTextEditor } from './slideTextEditor';
 import { SLIDES_CSS } from './slidesTheme';
+import { startShow, type Show } from './present';
 
 interface SlidesVarsData {
   deck: DeckData;
@@ -125,7 +126,22 @@ export function startSlidesEditor(root: HTMLElement): void {
   titleInput.maxLength = 200;
   titleInput.setAttribute('aria-label', 'Presentation title');
   const tools = el('div', 'sl-tools');
-  top.append(titleInput, tools);
+  // For readers too, so not among the tools.
+  const showGroup = el('div', 'sl-group sl-show-group');
+  const exportLink = document.createElement('a');
+  exportLink.className = 'sl-btn';
+  exportLink.textContent = 'Download .pptx';
+  exportLink.href = `${encodeURIComponent(padId)}/export.pptx`;
+  exportLink.addEventListener('click', (ev) => {
+    if (!collab?.hasPending()) return;
+    ev.preventDefault();
+    flash('Your last changes are still being saved. Try again in a moment.');
+  });
+  showGroup.append(
+    menu('Present', [['here', 'From this slide'], ['start', 'From the beginning'], ['speaker', 'With presenter view']], (v) => present(v)),
+    exportLink,
+  );
+  top.append(titleInput, showGroup, tools);
 
   const main = el('div', 'sl-main');
   const sidebar = el('nav', 'sl-sidebar');
@@ -261,6 +277,29 @@ export function startSlidesEditor(root: HTMLElement): void {
     const index = d.slideIndex(currentSlide) + 1;
     local({ type: 'addSlide', slide: id, index, slideData: newSlide(id, layout, d.width, d.height) });
     selectSlide(id);
+  }
+
+  function toggleHidden(id: string): void {
+    const s = deck()?.slideById(id);
+    if (s) local({ type: 'setSlide', slide: id, slideProps: { hidden: !s.hidden } });
+  }
+
+  let show: Show | null = null;
+  function present(how: string): void {
+    const d = deck();
+    if (!d || show) return;
+    stopEditing();
+    const first = d.slides.find((s) => !s.hidden) ?? d.slides[0];
+    show = startShow({
+      deck: () => deck()!,
+      start: how === 'start' ? first.id : currentSlide,
+      speaker: how === 'speaker',
+      onBlocked: () => flash('The browser blocked the presenter view. Allow pop-ups for this site to use it.'),
+      onEnd: (id) => {
+        show = null;
+        if (deck()?.slideById(id)) selectSlide(id);
+      },
+    });
   }
 
   function duplicateSlide(id: string): void {
@@ -812,6 +851,11 @@ export function startSlidesEditor(root: HTMLElement): void {
       }
       return;
     }
+    if (mod && ev.key === 'Enter') {
+      ev.preventDefault();
+      present('here');
+      return;
+    }
     if (mod && !ev.altKey && /^[zybiu]$/i.test(ev.key)) {
       ev.preventDefault();
       const key = ev.key.toLowerCase();
@@ -875,6 +919,10 @@ export function startSlidesEditor(root: HTMLElement): void {
         node.tabIndex = 0;
         const actions = el('div', 'sl-thumb-actions');
         actions.append(
+          button('◌', 'sl-mini sl-hide', (ev) => {
+            ev.stopPropagation();
+            toggleHidden(s.id);
+          }, 'Hide slide when presenting'),
           button('⧉', 'sl-mini', (ev) => {
             ev.stopPropagation();
             duplicateSlide(s.id);
@@ -901,6 +949,10 @@ export function startSlidesEditor(root: HTMLElement): void {
       entry.node.querySelector('.sl-thumb-num')!.textContent = String(i + 1);
       entry.node.classList.toggle('sl-current', s.id === currentSlide);
       entry.node.classList.toggle('sl-hidden', !!s.hidden);
+      const hide = entry.node.querySelector<HTMLElement>('.sl-hide')!;
+      hide.title = s.hidden ? 'Show slide when presenting' : 'Hide slide when presenting';
+      hide.setAttribute('aria-label', hide.title);
+      hide.setAttribute('aria-pressed', String(!!s.hidden));
       const dots = entry.node.querySelector('.sl-thumb-dots')!;
       dots.textContent = '';
       for (const p of others.values()) {
@@ -1033,6 +1085,7 @@ export function startSlidesEditor(root: HTMLElement): void {
     else renderThumbs();
     renderCanvas();
     fit();
+    show?.update();
     syncNotes();
     updateTools();
   }
