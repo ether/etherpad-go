@@ -396,9 +396,11 @@ export function startSlidesEditor(root: HTMLElement): void {
       flash(files.length > 1 ? `Adding image ${added.length + 1} of ${files.length}…` : 'Adding the image…');
       try {
         const image = await uploadImage(file);
+        // Much may have happened meanwhile.
         const d = deck();
         const s = d?.slideById(slideId);
-        if (!d || !s) return;
+        if (readOnly) throw new ImageError('The image was not added: you may only read this presentation now.');
+        if (!d || !s) throw new ImageError('The image was not added: its slide was deleted meanwhile.');
         if (s.elements.length >= MAX_ELEMENTS) throw new ImageError(`A slide has at most ${MAX_ELEMENTS} elements.`);
         const { w, h } = fitted(image.width, image.height, d.width * 0.6, d.height * 0.6);
         const shift = added.length * 30;

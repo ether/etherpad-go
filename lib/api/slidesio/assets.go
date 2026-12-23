@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"hash/fnv"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"sync"
 
 	"github.com/ether/etherpad-go/lib"
 	"github.com/ether/etherpad-go/lib/api/docaccess"
@@ -29,6 +31,7 @@ const (
 // or GIF), the answer its hash, by which an element of the deck names it,
 // and its size in pixels.
 func UploadAsset(store *lib.InitStore) fiber.Handler {
+	var locks [64]sync.Mutex // by pad id
 	return func(c fiber.Ctx) error {
 		if err := docaccess.FromThisSite(c); err != nil {
 			return err
@@ -57,11 +60,18 @@ func UploadAsset(store *lib.InitStore) fiber.Handler {
 		sum := sha256.Sum256(data)
 		asset := db.SlidesAssetDB{Hash: hex.EncodeToString(sum[:]), Mime: "image/" + format, Data: data}
 
-		have, err := store.Store.GetSlidesAsset(padId, asset.Hash)
+		// One at a time per presentation, so that uploads at the same moment
+		// do not pass the limit together.
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(padId))
+		lock := &locks[h.Sum32()%uint32(len(locks))]
+		lock.Lock()
+		defer lock.Unlock()
+		have, err := store.Store.HasSlidesAsset(padId, asset.Hash)
 		if err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, "could not store the image")
 		}
-		if have == nil {
+		if !have {
 			size, err := store.Store.SlidesAssetsSize(padId)
 			if err != nil {
 				return fiber.NewError(fiber.StatusInternalServerError, "could not store the image")

@@ -61,6 +61,26 @@ test.describe('Images in presentations', () => {
     await other.context().close();
   });
 
+  test('do not tell where a photo was taken', async ({ page }) => {
+    const id = newId();
+    await open(page, id);
+    const jpeg = await draw(page, 90, 60, 'image/jpeg', '#446688');
+    const segment = (marker: number, data: Buffer): Buffer =>
+      Buffer.concat([Buffer.from([0xff, marker, (data.length + 2) >> 8, (data.length + 2) & 255]), data]);
+    // The camera data comes after something long.
+    const photo = Buffer.concat([
+      jpeg.subarray(0, 2), segment(0xec, Buffer.alloc(65000)), segment(0xec, Buffer.alloc(65000)),
+      segment(0xe1, Buffer.from('Exif\0\0MM\0*\0\0\0\x08\0\0SECRETPLACE', 'latin1')), jpeg.subarray(2),
+    ]);
+    const stored = page.waitForResponse((r) => r.url().endsWith(`/${id}/assets`) && r.request().method() === 'POST');
+    await choose(page, 'photo.jpg', 'image/jpeg', photo);
+    const { hash } = await (await stored).json();
+    await expect.poll(() => width(page)).toBe(90);
+    const kept = await (await page.request.get(`/d/${id}/assets/${hash}`)).body();
+    expect(kept.length).toBeGreaterThan(100);
+    expect(kept.toString('latin1')).not.toContain('SECRETPLACE');
+  });
+
   test('can be pasted and dropped; what is no image is refused', async ({ page }) => {
     await open(page, newId());
     const png = (await draw(page, 60, 60, 'image/png', '#3366ff')).toString('base64');
@@ -92,7 +112,7 @@ test.describe('Images in presentations', () => {
     expect(Math.abs(at[1] - 270)).toBeLessThan(3);
 
     await choose(page, 'broken.png', 'image/png', Buffer.from('not a picture'));
-    await expect(page.locator('.sl-flash')).toContainText('could not be added');
+    await expect(page.locator('.sl-flash')).toContainText('cannot read');
     await expect(images(page)).toHaveCount(2);
   });
 
