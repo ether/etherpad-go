@@ -181,6 +181,7 @@ type DataStore interface {
 	OIDCMethods
 	SecretMethods
 	DocLogMethods
+	SlidesAssetMethods
 	ConsistencyMethods
 	ClusterMethods
 	APIKeyMethods

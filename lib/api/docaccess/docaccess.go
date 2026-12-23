@@ -3,6 +3,8 @@
 package docaccess
 
 import (
+	"net/url"
+
 	"github.com/ether/etherpad-go/lib"
 	"github.com/gofiber/fiber/v3"
 )
@@ -43,4 +45,28 @@ func Existing(store *lib.InitStore, id, docType string) (string, error) {
 		return "", notFound
 	}
 	return id, nil
+}
+
+// FromThisSite refuses a changing request a browser sent for another site
+// (a form or fetch on a foreign page, which carries this site's cookies).
+// The browser says where it came from in Sec-Fetch-Site; older browsers
+// send at least Origin on a POST. Requests without either (not from a
+// browser) pass: they hold no visitor's cookies.
+func FromThisSite(c fiber.Ctx) error {
+	switch c.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+		return nil
+	case "":
+	default:
+		return fiber.NewError(fiber.StatusForbidden, "cross-site request")
+	}
+	origin := c.Get(fiber.HeaderOrigin)
+	if origin == "" {
+		return nil
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host != c.Host() {
+		return fiber.NewError(fiber.StatusForbidden, "cross-site request")
+	}
+	return nil
 }

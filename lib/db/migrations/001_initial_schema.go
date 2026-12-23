@@ -28,6 +28,7 @@ func GetMigrations() []Migration {
 		migration019Tokens(),
 		migration020InstanceFlags(),
 		migration021DocLogTables(),
+		migration022SlidesAsset(),
 	}
 }
 

@@ -81,7 +81,7 @@ func SheetAtRevision(store *lib.InitStore) fiber.Handler {
 func RestoreSheet(store *lib.InitStore) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		padId := c.Params("pad")
-		if err := fromThisSite(c); err != nil {
+		if err := docaccess.FromThisSite(c); err != nil {
 			return err
 		}
 		rev, err := strconv.Atoi(c.Params("rev"))

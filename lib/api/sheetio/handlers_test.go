@@ -1,6 +1,7 @@
 package sheetio
 
 import (
+	"github.com/ether/etherpad-go/lib/api/docaccess"
 	"net/http/httptest"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 func TestFromThisSite(t *testing.T) {
 	app := fiber.New()
 	app.Post("/", func(c fiber.Ctx) error {
-		if err := fromThisSite(c); err != nil {
+		if err := docaccess.FromThisSite(c); err != nil {
 			return err
 		}
 		return c.SendStatus(fiber.StatusNoContent)

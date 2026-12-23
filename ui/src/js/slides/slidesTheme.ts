@@ -97,6 +97,9 @@ body { margin: 0; overflow: hidden; font: 14px system-ui, -apple-system, "Segoe 
 .sl-btn[aria-pressed="true"] { background: var(--sl-bg); border-color: var(--sl-accent); }
 .sl-slide-main .sl-el-text { outline: 1px dashed transparent; }
 .sl-slide-main .sl-el-text:hover { outline-color: rgba(120,130,140,.5); }
+.sl-image { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.sl-alt { width: 180px; font: inherit; color: var(--sl-text); background: var(--sl-chrome); border: 1px solid var(--sl-border); border-radius: 4px; padding: 3px 6px; }
+.sl-alt[hidden] { display: none; }
 .sl-image-missing { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #e5e8ec; color: #6b7684; font-size: 24px; }
 .sl-sel { position: absolute; box-sizing: border-box; border: calc(2px * var(--inv, 1)) solid var(--sl-accent); pointer-events: none; transform-origin: 50% 50%; }
 .sl-handle {

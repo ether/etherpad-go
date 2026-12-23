@@ -4,6 +4,7 @@ package slidesio
 import (
 	"github.com/ether/etherpad-go/lib"
 	"github.com/ether/etherpad-go/lib/api/docaccess"
+	"github.com/ether/etherpad-go/lib/models/db"
 	"github.com/ether/etherpad-go/lib/pptx"
 	"github.com/gofiber/fiber/v3"
 )
@@ -11,6 +12,8 @@ import (
 // Init registers the presentation routes.
 func Init(store *lib.InitStore) {
 	store.C.Get("/d/:pad/export.pptx", ExportDeck(store))
+	store.C.Post("/d/:pad/assets", UploadAsset(store))
+	store.C.Get("/d/:pad/assets/:hash", GetAsset(store))
 }
 
 // ExportDeck handles GET /d/:pad/export.pptx.
@@ -28,7 +31,9 @@ func ExportDeck(store *lib.InitStore) fiber.Handler {
 		if err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, "could not load the presentation")
 		}
-		data, err := pptx.Export(deck)
+		data, err := pptx.Export(deck, func(hash string) (*db.SlidesAssetDB, error) {
+			return store.Store.GetSlidesAsset(padId, hash)
+		})
 		if err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, "could not export the presentation")
 		}
