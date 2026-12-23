@@ -35,6 +35,15 @@ func testSlidesAssets(t *testing.T, ds testutils.TestDataStore) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(len(data)+3), size)
 
+	for _, c := range []struct {
+		pad, hash string
+		want      bool
+	}{{"deckA", "h1", true}, {"deckA", "h3", false}, {"deckB", "h1", false}} {
+		has, err := ds.DS.HasSlidesAsset(c.pad, c.hash)
+		require.NoError(t, err)
+		assert.Equal(t, c.want, has, c.pad+" "+c.hash)
+	}
+
 	// Another pad does not have it.
 	got, err = ds.DS.GetSlidesAsset("deckB", "h1")
 	require.NoError(t, err)
