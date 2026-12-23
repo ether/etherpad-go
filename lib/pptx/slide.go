@@ -102,7 +102,7 @@ func (w *writer) frame(x, y, width, height, rot float64) string {
 
 func emptyText(t *apool.AText) bool { return t == nil || strings.Trim(t.Text, "\n") == "" }
 
-func (w *writer) slide(s *slides.Slide) string {
+func (w *writer) slide(s *slides.Slide) (string, error) {
 	var b strings.Builder
 	b.WriteString(header + `<p:sld` + rootNS)
 	if s.Hidden {
@@ -121,13 +121,15 @@ func (w *writer) slide(s *slides.Slide) string {
 		}
 		title := !titled && e.Type == slides.TypeText && e.Role == "title"
 		titled = titled || title
-		w.element(&b, e, i+2, title)
+		if err := w.element(&b, e, i+2, title); err != nil {
+			return "", err
+		}
 	}
 	b.WriteString(`</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`)
-	return b.String()
+	return b.String(), nil
 }
 
-func (w *writer) element(b *strings.Builder, e *slides.Element, id int, title bool) {
+func (w *writer) element(b *strings.Builder, e *slides.Element, id int, title bool) error {
 	name := fmt.Sprintf(`<p:cNvPr id="%d" name="%s"`, id, esc(e.Id))
 	if e.Alt != "" {
 		name += ` descr="` + esc(e.Alt) + `"`
@@ -147,7 +149,21 @@ func (w *writer) element(b *strings.Builder, e *slides.Element, id int, title bo
 		b.WriteString(`<p:cxnSp><p:nvCxnSpPr>` + name + `<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>` +
 			w.frame(e.X, e.Y+e.H/2, e.W, 0, e.Rot) + `<a:prstGeom prst="line"><a:avLst/></a:prstGeom>` +
 			w.line(or(e.Stroke, or(w.deck.Theme.TextColor, "#333333")), width, head) + `</p:spPr></p:cxnSp>`)
-		return
+		return nil
+	}
+
+	if e.Type == slides.TypeImage {
+		media, err := w.image(e.Asset)
+		if err != nil {
+			return err
+		}
+		if media != "" {
+			rid := w.imageRel("../media/" + media)
+			b.WriteString(`<p:pic><p:nvPicPr>` + name + `<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
+				`<p:blipFill><a:blip r:embed="` + rid + `"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>` +
+				w.frame(e.X, e.Y, e.W, e.H, e.Rot) + `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`)
+			return nil
+		}
 	}
 
 	x, y, height := e.X, e.Y, e.H
@@ -178,7 +194,7 @@ func (w *writer) element(b *strings.Builder, e *slides.Element, id int, title bo
 		align = or(e.Align, "center")
 		box = ""
 	case slides.TypeImage:
-		// Until images are stored: the grey box the editor shows.
+		// Its image is gone: the grey box the editor shows.
 		fill = solidFill("#e5e8ec")
 		box = ""
 	}
@@ -200,6 +216,19 @@ func (w *writer) element(b *strings.Builder, e *slides.Element, id int, title bo
 		b.WriteString(w.paragraphs(text, align, runStyle(color, w.font(e.Font)), size) + `</p:txBody>`)
 	}
 	b.WriteString(`</p:sp>`)
+	return nil
+}
+
+// imageRel is the slide's relationship to an image, one for all its uses.
+func (w *writer) imageRel(target string) string {
+	for _, r := range w.rels {
+		if r.target == target {
+			return r.id
+		}
+	}
+	id := fmt.Sprintf("rId%d", 10+len(w.rels))
+	w.rels = append(w.rels, rel{id, "image", target})
+	return id
 }
 
 func (w *writer) line(color string, width float64, end string) string {

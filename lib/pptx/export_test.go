@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/xml"
+	"image"
+	"image/png"
 	"io"
 	"os"
 	"path"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/ether/etherpad-go/lib/apool"
 	"github.com/ether/etherpad-go/lib/changeset"
+	"github.com/ether/etherpad-go/lib/models/db"
 	"github.com/ether/etherpad-go/lib/slides"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,6 +42,43 @@ func atext(t *testing.T, d *slides.Deck, runs ...run) *apool.AText {
 		attribs += op.String()
 	}
 	return &apool.AText{Text: text, Attribs: attribs}
+}
+
+// photo names the one image there is; picture is it.
+var photo = strings.Repeat("ab", 32)
+
+func picture(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 40, 20))
+	for i := range img.Pix {
+		img.Pix[i] = 200
+	}
+	var b bytes.Buffer
+	require.NoError(t, png.Encode(&b, img))
+	return b.Bytes()
+}
+
+func TestImages(t *testing.T) {
+	d := slides.NewDeck()
+	img := func(id, asset string) *slides.Element {
+		return &slides.Element{Id: id, Type: slides.TypeImage, X: 100, Y: 50, W: 400, H: 200, Rot: 90, Asset: asset, Alt: `Ein "Foto"`}
+	}
+	d.Slides[0].Elements = []*slides.Element{img("a", photo), img("b", photo), img("c", strings.Repeat("0", 64))}
+	second := slides.NewSlide("s2", "blank", d.Width, d.Height)
+	second.Elements = []*slides.Element{img("d", photo)}
+	d.Slides = append(d.Slides, second)
+	parts := export(t, d)
+
+	assert.Equal(t, string(picture(t)), parts["ppt/media/image1.png"])
+	assert.NotContains(t, parts, "ppt/media/image2.png", "each image is in the file once")
+	first := parts["ppt/slides/slide1.xml"]
+	assert.Equal(t, 2, strings.Count(first, "<p:pic>"))
+	assert.Contains(t, first, `descr="Ein &#34;Foto&#34;"`)
+	assert.Contains(t, first, `<a:xfrm rot="5400000"><a:off x="952500" y="476250"/><a:ext cx="3810000" cy="1905000"/>`)
+	assert.Contains(t, first, "E5E8EC", "an image that is gone leaves its box")
+	for _, n := range []string{"1", "2"} {
+		assert.Equal(t, 1, strings.Count(parts["ppt/slides/_rels/slide"+n+".xml.rels"], `Target="../media/image1.png"`))
+	}
 }
 
 func sampleDeck(t *testing.T) *slides.Deck {
@@ -71,7 +111,12 @@ func sampleDeck(t *testing.T) *slides.Deck {
 
 func export(t *testing.T, d *slides.Deck) map[string]string {
 	t.Helper()
-	data, err := Export(d)
+	data, err := Export(d, func(hash string) (*db.SlidesAssetDB, error) {
+		if hash != photo {
+			return nil, nil
+		}
+		return &db.SlidesAssetDB{Hash: hash, Mime: "image/png", Data: picture(t)}, nil
+	})
 	require.NoError(t, err)
 	if out := os.Getenv("PPTX_OUT"); out != "" {
 		require.NoError(t, os.WriteFile(out, data, 0o600))
@@ -93,6 +138,9 @@ func TestPackageIsConsistent(t *testing.T) {
 	parts := export(t, sampleDeck(t))
 	target := regexp.MustCompile(`Target="([^"]+)"`)
 	for name, body := range parts {
+		if strings.HasPrefix(name, "ppt/media/") {
+			continue
+		}
 		dec := xml.NewDecoder(strings.NewReader(body))
 		for {
 			if _, err := dec.Token(); err == io.EOF {

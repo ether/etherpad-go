@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ether/etherpad-go/lib/models/db"
 	"github.com/ether/etherpad-go/lib/slides"
 )
 
@@ -54,17 +55,44 @@ type writer struct {
 	deck  *slides.Deck
 	scale float64 // EMU per slide px
 	parts []part
+
+	images func(hash string) (*db.SlidesAssetDB, error)
+	media  map[string]string // hash -> name of the part, "" if there is none
+	rels   []rel             // of the slide being written
 }
 
 type part struct{ name, contentType, body string }
+
+// extensions are the image formats a deck holds.
+var extensions = map[string]string{"image/png": "png", "image/jpeg": "jpeg", "image/gif": "gif"}
+
+// image adds an image to the package, once for all slides, and names its
+// part; "" if the deck has no such image.
+func (w *writer) image(hash string) (string, error) {
+	if name, ok := w.media[hash]; ok {
+		return name, nil
+	}
+	a, err := w.images(hash)
+	if err != nil {
+		return "", err
+	}
+	name := ""
+	if a != nil && extensions[a.Mime] != "" {
+		name = fmt.Sprintf("image%d.%s", len(w.media)+1, extensions[a.Mime])
+		w.add("ppt/media/"+name, "", string(a.Data))
+	}
+	w.media[hash] = name
+	return name, nil
+}
 
 func (w *writer) add(name, contentType, body string) {
 	w.parts = append(w.parts, part{name, contentType, body})
 }
 
-// Export writes the deck as a .pptx file.
-func Export(deck *slides.Deck) ([]byte, error) {
-	w := &writer{deck: deck, scale: slideScale(deck.Width, deck.Height)}
+// Export writes the deck as a .pptx file. images returns an image of the
+// deck by its hash, nil if there is none.
+func Export(deck *slides.Deck, images func(hash string) (*db.SlidesAssetDB, error)) ([]byte, error) {
+	w := &writer{deck: deck, scale: slideScale(deck.Width, deck.Height), images: images, media: map[string]string{}}
 
 	hasNotes := false
 	for _, s := range deck.Slides {
@@ -82,16 +110,20 @@ func Export(deck *slides.Deck) ([]byte, error) {
 		fmt.Fprintf(&slideIds, `<p:sldId id="%d" r:id="%s"/>`, 255+n, rid)
 		presRels = append(presRels, rel{rid, "slide", fmt.Sprintf("slides/slide%d.xml", n)})
 
-		slideRels := []rel{{"rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"}}
+		w.rels = []rel{{"rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"}}
 		if !emptyText(&s.Notes) {
-			slideRels = append(slideRels, rel{"rId2", "notesSlide", fmt.Sprintf("../notesSlides/notesSlide%d.xml", n)})
+			w.rels = append(w.rels, rel{"rId2", "notesSlide", fmt.Sprintf("../notesSlides/notesSlide%d.xml", n)})
 			w.add(fmt.Sprintf("ppt/notesSlides/notesSlide%d.xml", n), ctBase+"notesSlide+xml", w.notesSlide(s))
 			w.add(fmt.Sprintf("ppt/notesSlides/_rels/notesSlide%d.xml.rels", n), "", rels(
 				rel{"rId1", "notesMaster", "../notesMasters/notesMaster1.xml"},
 				rel{"rId2", "slide", fmt.Sprintf("../slides/slide%d.xml", n)}))
 		}
-		w.add(fmt.Sprintf("ppt/slides/slide%d.xml", n), ctBase+"slide+xml", w.slide(s))
-		w.add(fmt.Sprintf("ppt/slides/_rels/slide%d.xml.rels", n), "", rels(slideRels...))
+		body, err := w.slide(s)
+		if err != nil {
+			return nil, err
+		}
+		w.add(fmt.Sprintf("ppt/slides/slide%d.xml", n), ctBase+"slide+xml", body)
+		w.add(fmt.Sprintf("ppt/slides/_rels/slide%d.xml.rels", n), "", rels(w.rels...))
 	}
 
 	notesMasterId := ""
@@ -124,7 +156,8 @@ func Export(deck *slides.Deck) ([]byte, error) {
 func (w *writer) zip() ([]byte, error) {
 	var types strings.Builder
 	types.WriteString(header + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
-		`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>`)
+		`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>` +
+		`<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/>`)
 	for _, p := range w.parts {
 		if p.contentType != "" {
 			fmt.Fprintf(&types, `<Override PartName="/%s" ContentType="%s"/>`, p.name, p.contentType)

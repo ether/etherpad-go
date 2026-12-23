@@ -49,6 +49,7 @@ type MemoryDataStore struct {
 	oidcStorage   map[string]string
 	secretParams  map[string]memorySecretRow
 	docSnapshots  map[string]db.DocSnapshotDB
+	slidesAssets  map[string]map[string]db.SlidesAssetDB // pad id, hash
 	docOps        map[string]map[int]db.DocOpDB
 	docEpoch      map[string]int
 	// authorExtra and tokenTransfers: author_privacy.go.
@@ -138,6 +139,7 @@ func (m *MemoryDataStore) RemovePad(padID string) error {
 	delete(m.padStore, padID)
 	delete(m.padRevisions, padID)
 	delete(m.maxRev, padID)
+	delete(m.slidesAssets, padID)
 	return nil
 }
 
@@ -1162,6 +1164,7 @@ func NewMemoryDataStore() *MemoryDataStore {
 		oidcStorage:        make(map[string]string),
 		secretParams:       make(map[string]memorySecretRow),
 		docSnapshots:       make(map[string]db.DocSnapshotDB),
+		slidesAssets:       make(map[string]map[string]db.SlidesAssetDB),
 		docOps:             make(map[string]map[int]db.DocOpDB),
 		oauthAccessTokens:  make(map[string]OAuthTokenRow),
 		oauthRefreshTokens: make(map[string]OAuthRefreshTokenRow),

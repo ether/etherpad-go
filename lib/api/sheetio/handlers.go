@@ -1,8 +1,6 @@
 package sheetio
 
 import (
-	"net/url"
-
 	"github.com/ether/etherpad-go/lib"
 	"github.com/ether/etherpad-go/lib/api/docaccess"
 	"github.com/ether/etherpad-go/lib/sheet"
@@ -10,36 +8,12 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// fromThisSite refuses a changing request a browser sent for another site
-// (a form or fetch on a foreign page, which carries this site's cookies).
-// The browser says where it came from in Sec-Fetch-Site; older browsers
-// send at least Origin on a POST. Requests without either (not from a
-// browser) pass: they hold no visitor's cookies.
-func fromThisSite(c fiber.Ctx) error {
-	switch c.Get("Sec-Fetch-Site") {
-	case "same-origin", "none":
-		return nil
-	case "":
-	default:
-		return fiber.NewError(fiber.StatusForbidden, "cross-site request")
-	}
-	origin := c.Get(fiber.HeaderOrigin)
-	if origin == "" {
-		return nil
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Host != c.Host() {
-		return fiber.NewError(fiber.StatusForbidden, "cross-site request")
-	}
-	return nil
-}
-
 // ImportSheet handles POST /s/:pad/import (multipart "file"), replacing the
 // sheet's workbook and notifying connected clients to reload.
 func ImportSheet(store *lib.InitStore) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		padId := c.Params("pad")
-		if err := fromThisSite(c); err != nil {
+		if err := docaccess.FromThisSite(c); err != nil {
 			return err
 		}
 		// Same lock as SHEET_OPs, so an import can't interleave with an op.

@@ -37,6 +37,7 @@ import {
 } from './text';
 import { SlideTextEditor } from './slideTextEditor';
 import { SLIDES_CSS } from './slidesTheme';
+import { ImageError, fitted, imageFiles, uploadImage } from './images';
 import { startShow, type Show } from './present';
 
 interface SlidesVarsData {
@@ -221,11 +222,34 @@ export function startSlidesEditor(root: HTMLElement): void {
   historyGroup.append(undoBtn, redoBtn);
 
   const insertGroup = el('div', 'sl-group');
-  insertGroup.append(layoutMenu, textBtn, shapeMenu, lineBtn, arrowBtn);
+  const imageInput = document.createElement('input');
+  imageInput.type = 'file';
+  imageInput.accept = 'image/*';
+  imageInput.multiple = true;
+  imageInput.hidden = true;
+  imageInput.setAttribute('aria-label', 'Image files');
+  imageInput.addEventListener('change', () => {
+    void addImages(imageFiles(imageInput));
+    imageInput.value = '';
+  });
+  const imageBtn = button('Image', 'sl-btn', () => imageInput.click());
+  insertGroup.append(layoutMenu, textBtn, shapeMenu, lineBtn, arrowBtn, imageBtn, imageInput);
+  // What an image shows, for those who cannot see it; only with one selected.
+  const altInput = document.createElement('input');
+  altInput.className = 'sl-alt';
+  altInput.placeholder = 'Describe the image';
+  altInput.maxLength = 300;
+  altInput.setAttribute('aria-label', 'Image description');
+  // Selecting something else ends the typing, so remember what it was for.
+  let altFor: { slide: string; element: string } | null = null;
+  altInput.addEventListener('focus', () => (altFor = selected.length === 1 ? { slide: currentSlide, element: selected[0] } : null));
+  altInput.addEventListener('change', () => {
+    if (altFor) local({ type: 'setElement', ...altFor, props: { alt: altInput.value.trim() } });
+  });
   const arrangeGroup = el('div', 'sl-group');
   arrangeGroup.append(frontBtn, backBtn, deleteBtn);
   const styleGroup = el('div', 'sl-group');
-  styleGroup.append(fillInput.wrap, strokeInput.wrap, textColorInput.wrap, ...formatButtons, sizeSelect, alignSelect, bgInput.wrap);
+  styleGroup.append(altInput, fillInput.wrap, strokeInput.wrap, textColorInput.wrap, ...formatButtons, sizeSelect, alignSelect, bgInput.wrap);
   tools.append(historyGroup, insertGroup, arrangeGroup, styleGroup);
 
   // --- sending -------------------------------------------------------------------
@@ -360,6 +384,38 @@ export function startSlidesEditor(root: HTMLElement): void {
   function addLine(shape: string): void {
     if (!deck()) return;
     insertElement({ id: newId(), type: 'line', shape, ...centred(500, 20), strokeWidth: 4 });
+  }
+
+  // addImages stores images and puts them on the slide, around a point of it
+  // or in its middle.
+  async function addImages(files: File[], at?: { x: number; y: number }): Promise<void> {
+    if (readOnly || files.length === 0) return;
+    const slideId = currentSlide; // the person may go on meanwhile
+    const added: string[] = [];
+    for (const file of files) {
+      flash(files.length > 1 ? `Adding image ${added.length + 1} of ${files.length}…` : 'Adding the image…');
+      try {
+        const image = await uploadImage(file);
+        const d = deck();
+        const s = d?.slideById(slideId);
+        if (!d || !s) return;
+        if (s.elements.length >= MAX_ELEMENTS) throw new ImageError(`A slide has at most ${MAX_ELEMENTS} elements.`);
+        const { w, h } = fitted(image.width, image.height, d.width * 0.6, d.height * 0.6);
+        const shift = added.length * 30;
+        const mid = at ?? { x: d.width / 2, y: d.height / 2 };
+        const e: SlideElement = {
+          id: newId(), type: 'image', asset: image.hash, w, h, x: round(mid.x - w / 2 + shift), y: round(mid.y - h / 2 + shift),
+        };
+        local({ type: 'addElement', slide: slideId, element: e.id, index: s.elements.length, elementData: e });
+        added.push(e.id);
+        flash('');
+      } catch (err) {
+        if (!(err instanceof ImageError)) throw err;
+        flash(err.message);
+        break;
+      }
+    }
+    if (added.length > 0 && currentSlide === slideId && !editing) select(added);
   }
 
   function deleteSelected(): void {
@@ -575,6 +631,14 @@ export function startSlidesEditor(root: HTMLElement): void {
     if (!d || !s) return;
     const view = renderSlide(d, s);
     view.classList.add('sl-slide-main');
+    // Images that are on screen stay, so that they do not flicker.
+    for (const img of Array.from(view.querySelectorAll<HTMLImageElement>('.sl-image'))) {
+      const id = img.closest<HTMLElement>('.sl-el')!.dataset.id!;
+      const old = canvasHolder.querySelector<HTMLImageElement>(`.sl-el[data-id="${CSS.escape(id)}"] .sl-image`);
+      if (!old || old.dataset.asset !== img.dataset.asset) continue;
+      old.alt = img.alt;
+      img.replaceWith(old);
+    }
     for (const node of Array.from(view.querySelectorAll<HTMLElement>('.sl-el'))) {
       const e = s.elements.find((x) => x.id === node.dataset.id);
       const inner = node.querySelector<HTMLElement>('.sl-text-inner');
@@ -792,7 +856,9 @@ export function startSlidesEditor(root: HTMLElement): void {
     const ly = -dx * sin + dy * cos;
     let w = Math.max(MIN_SIZE, e.w + hx * lx);
     let hh = e.type === 'line' ? e.h : Math.max(MIN_SIZE, e.h + hy * ly);
-    if (shift && hx !== 0 && hy !== 0 && e.w > 0 && e.h > 0) {
+    // A corner keeps the proportions of an image; Shift does it for all
+    // else, and lets go of them for images.
+    if (shift !== (e.type === 'image') && hx !== 0 && hy !== 0 && e.w > 0 && e.h > 0) {
       const k = Math.max(w / e.w, hh / e.h);
       w = e.w * k;
       hh = e.h * k;
@@ -869,20 +935,6 @@ export function startSlidesEditor(root: HTMLElement): void {
       select(slide()?.elements.map((e) => e.id) ?? []);
       return;
     }
-    if (mod && ev.key.toLowerCase() === 'c' && selected.length > 0) {
-      copySelected();
-      return;
-    }
-    if (mod && ev.key.toLowerCase() === 'x' && selected.length > 0 && !readOnly) {
-      copySelected();
-      deleteSelected();
-      return;
-    }
-    if (mod && ev.key.toLowerCase() === 'v' && clipboard.length > 0 && !readOnly) {
-      ev.preventDefault();
-      paste();
-      return;
-    }
     if (mod && ev.key.toLowerCase() === 'd' && !readOnly) {
       ev.preventDefault();
       if (selected.length > 0) {
@@ -890,6 +942,47 @@ export function startSlidesEditor(root: HTMLElement): void {
         paste();
       } else duplicateSlide(currentSlide);
     }
+  });
+
+  // The clipboard. Copied elements stay in this page; the system's clipboard
+  // gets their texts, and by those pasting tells whether they are still what
+  // was copied last, or something from elsewhere.
+  let copiedText = '';
+  const inField = (ev: Event): boolean =>
+    !!(ev.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="plaintext-only"], [contenteditable="true"]');
+  const onCopy = (ev: ClipboardEvent): void => {
+    if (inField(ev) || selected.length === 0) return;
+    ev.preventDefault();
+    copySelected();
+    copiedText = clipboard.map((e) => boxText(e.text)).filter(Boolean).join('\n') || 'Etherpad slide elements';
+    ev.clipboardData?.setData('text/plain', copiedText);
+    if (ev.type === 'cut') deleteSelected();
+  };
+  document.addEventListener('copy', onCopy);
+  document.addEventListener('cut', onCopy);
+  document.addEventListener('paste', (ev) => {
+    if (inField(ev) || readOnly || show) return;
+    const files = imageFiles(ev.clipboardData);
+    if (files.length > 0) {
+      ev.preventDefault();
+      void addImages(files);
+    } else if (clipboard.length > 0 && ev.clipboardData?.getData('text/plain').replace(/\r\n/g, '\n') === copiedText) {
+      ev.preventDefault();
+      paste();
+    }
+  });
+
+  // Images can be dropped on the slide.
+  stage.addEventListener('dragover', (ev) => {
+    if (readOnly || !ev.dataTransfer?.types.includes('Files')) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = 'copy';
+  });
+  stage.addEventListener('drop', (ev) => {
+    if (!ev.dataTransfer?.types.includes('Files')) return;
+    ev.preventDefault(); // or the browser would leave for the file
+    const r = canvasHolder.getBoundingClientRect();
+    void addImages(imageFiles(ev.dataTransfer), { x: (ev.clientX - r.left) / scale, y: (ev.clientY - r.top) / scale });
   });
 
   // --- slide list ----------------------------------------------------------------
@@ -1026,6 +1119,9 @@ export function startSlidesEditor(root: HTMLElement): void {
     const d = deck();
     const els = selectedElements();
     const has = els.length > 0;
+    const images = els.filter((e) => e.type === 'image');
+    altInput.hidden = images.length !== 1;
+    if (images.length === 1 && document.activeElement !== altInput) altInput.value = images[0].alt ?? '';
     for (const b of [frontBtn, backBtn, deleteBtn]) b.disabled = !has || readOnly;
     const first = els[0];
     const texty = els.some((e) => e.type === 'text' || e.type === 'shape');
