@@ -48,7 +48,7 @@ test.describe('Presenting', () => {
     await other.locator('.sl-thumb').nth(2).click();
     await title(other).click();
     await title(other).click();
-    await other.keyboard.press('Control+a');
+    await other.keyboard.press('ControlOrMeta+a');
     await other.keyboard.type('Third');
     await expect(shown(page)).toHaveText('Third');
 
