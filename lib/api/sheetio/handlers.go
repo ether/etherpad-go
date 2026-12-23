@@ -4,25 +4,11 @@ import (
 	"net/url"
 
 	"github.com/ether/etherpad-go/lib"
+	"github.com/ether/etherpad-go/lib/api/docaccess"
 	"github.com/ether/etherpad-go/lib/sheet"
 	"github.com/ether/etherpad-go/lib/xlsx"
 	"github.com/gofiber/fiber/v3"
 )
-
-// checkGrant authorizes the request for the pad, returning the author id:
-// with the webaccess user and the author token cookie, as pad import and
-// export do. write also needs write access (not through the read-only id,
-// not with a readOnly authorization).
-func checkGrant(c fiber.Ctx, store *lib.InitStore, padId string, write bool) (string, error) {
-	granted, err := store.SecurityManager.CheckRequestAccess(c, padId)
-	if err != nil || granted == nil || granted.AccessStatus != "grant" {
-		return "", fiber.NewError(fiber.StatusForbidden, "accessDenied")
-	}
-	if write && !store.SecurityManager.RequestCanModify(c, padId) {
-		return "", fiber.NewError(fiber.StatusForbidden, "accessDenied")
-	}
-	return granted.AuthorId, nil
-}
 
 // fromThisSite refuses a changing request a browser sent for another site
 // (a form or fetch on a foreign page, which carries this site's cookies).
@@ -48,37 +34,6 @@ func fromThisSite(c fiber.Ctx) error {
 	return nil
 }
 
-// sheetId is the pad a request's id names: a read-only id stands for its
-// pad (read access only, which checkGrant enforces).
-func sheetId(store *lib.InitStore, id string) (string, error) {
-	rom := store.SecurityManager.ReadOnlyManager
-	if !rom.IsReadOnlyID(&id) {
-		return id, nil
-	}
-	padId, err := rom.GetPadId(id)
-	if err != nil || padId == nil {
-		return "", fiber.NewError(fiber.StatusNotFound, "sheet not found")
-	}
-	return *padId, nil
-}
-
-// existingSheet is sheetId for routes that only read: the pad must exist
-// and be a spreadsheet, so reading never creates a sheet.
-func existingSheet(store *lib.InitStore, id string) (string, error) {
-	padId, err := sheetId(store, id)
-	if err != nil {
-		return "", err
-	}
-	if ok, err := store.PadManager.DoesPadExist(padId); err != nil || ok == nil || !*ok {
-		return "", fiber.NewError(fiber.StatusNotFound, "sheet not found")
-	}
-	p, err := store.PadManager.GetTypedPad(padId, "sheet", nil)
-	if err != nil || p.DocumentType != "sheet" {
-		return "", fiber.NewError(fiber.StatusNotFound, "sheet not found")
-	}
-	return padId, nil
-}
-
 // ImportSheet handles POST /s/:pad/import (multipart "file"), replacing the
 // sheet's workbook and notifying connected clients to reload.
 func ImportSheet(store *lib.InitStore) fiber.Handler {
@@ -93,7 +48,7 @@ func ImportSheet(store *lib.InitStore) fiber.Handler {
 			return c.Status(503).SendString("Pad temporarily unavailable")
 		}
 		defer unlock()
-		if _, err := checkGrant(c, store, padId, true); err != nil {
+		if _, err := docaccess.CheckGrant(c, store, padId, true); err != nil {
 			return err
 		}
 
@@ -127,10 +82,10 @@ func ImportSheet(store *lib.InitStore) fiber.Handler {
 func ExportSheet(store *lib.InitStore) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		padId := c.Params("pad")
-		if _, err := checkGrant(c, store, padId, false); err != nil {
+		if _, err := docaccess.CheckGrant(c, store, padId, false); err != nil {
 			return err
 		}
-		padId, err := existingSheet(store, padId)
+		padId, err := docaccess.Existing(store, padId, "sheet")
 		if err != nil {
 			return err
 		}

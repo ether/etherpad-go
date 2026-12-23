@@ -15,6 +15,7 @@ import (
 	"github.com/ether/etherpad-go/lib/api/pad"
 	"github.com/ether/etherpad-go/lib/api/session"
 	"github.com/ether/etherpad-go/lib/api/sheetio"
+	"github.com/ether/etherpad-go/lib/api/slidesio"
 	"github.com/ether/etherpad-go/lib/api/static"
 	"github.com/ether/etherpad-go/lib/api/stats"
 	swagger2 "github.com/ether/etherpad-go/lib/api/swagger"
@@ -71,6 +72,7 @@ func InitAPI(store *lib.InitStore) *oidc.Authenticator {
 	static.Init(store)
 	io.Init(store)
 	sheetio.Init(store)
+	slidesio.Init(store)
 	stats.Init(store)
 	initLegacyAPI(store, authenticator, ssoAdminClient)
 	// The MCP server (AI clients) with the same tokens.

@@ -118,6 +118,34 @@ body { margin: 0; overflow: hidden; font: 14px system-ui, -apple-system, "Segoe 
 .sl-readonly .sl-thumb-actions { display: none !important; }
 .sl-wrong { margin: 15vh auto; max-width: 480px; text-align: center; }
 .sl-wrong a { color: var(--sl-accent); }
+.sl-hidden .sl-thumb-num::after { content: "⊘"; display: block; }
+.sl-mini[aria-pressed="true"] { border-color: var(--sl-accent); }
+a.sl-btn { text-decoration: none; }
+.sl-show { position: fixed; inset: 0; z-index: 1000; background: #000; outline: none; user-select: none; touch-action: none; }
+.sl-show-stage { position: absolute; inset: 0; overflow: hidden; }
+.sl-show-black .sl-show-stage { visibility: hidden; }
+.sl-show-idle { cursor: none; }
+.sl-show-end { position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; color: #9aa4b1; font-size: 20px; }
+.sl-show-bar {
+  position: absolute; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 4px;
+  padding: 4px 8px; border-radius: 8px; background: rgba(20,24,30,.85); color: #e6ebf1; transition: opacity .2s;
+}
+.sl-show-idle .sl-show-bar { opacity: 0; }
+.sl-show-bar:focus-within { opacity: 1 !important; }
+.sl-show-bar button { min-width: 36px; min-height: 36px; padding: 0 8px; font: inherit; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; }
+.sl-show-bar button:hover { background: rgba(255,255,255,.15); }
+.sl-show-count { min-width: 56px; text-align: center; font-variant-numeric: tabular-nums; }
+.sl-speaker {
+  display: grid; grid-template-columns: 3fr 2fr; grid-template-rows: 1fr auto; gap: 12px; padding: 12px; box-sizing: border-box; height: 100vh;
+  background: #12161c; color: #e6ebf1;
+}
+.sl-speaker-now, .sl-speaker-next { position: relative; overflow: hidden; background: #000; border-radius: 6px; }
+.sl-speaker-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.sl-speaker-next { flex: 0 0 35%; }
+.sl-speaker-notes { flex: 1; overflow-y: auto; white-space: pre-wrap; overflow-wrap: break-word; font-size: 20px; line-height: 1.45; }
+.sl-speaker-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; font-size: 18px; font-variant-numeric: tabular-nums; }
+.sl-speaker-bar button { min-height: 40px; padding: 0 16px; font: inherit; color: inherit; background: #1d242e; border: 1px solid #2f3946; border-radius: 6px; cursor: pointer; }
+.sl-speaker-time { margin-left: auto; }
 @media (max-width: 700px) {
   /* The tools are one row to swipe, the slides a strip below the canvas. */
   .sl-topbar { gap: 4px; padding-bottom: 4px; }
