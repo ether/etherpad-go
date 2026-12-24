@@ -286,6 +286,9 @@ how it works, the settings and a Kubernetes example.
 
 Etherpad should start in less than a second.
 
+To build a release without Node.js and pnpm, for example for a Linux
+distribution or a ports tree, see [doc/packaging.md](doc/packaging.md).
+
 ---
 
 ## Migration from Etherpad-Lite
