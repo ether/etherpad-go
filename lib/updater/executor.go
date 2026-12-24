@@ -187,8 +187,10 @@ func isEd25519SignatureAsset(name string) bool {
 	return strings.HasSuffix(name, ".sig")
 }
 
+// isMetaAsset matches release files that are no server binary: checksums,
+// signatures and archives (the built browser files, doc/packaging.md).
 func isMetaAsset(name string) bool {
-	return isChecksumsAsset(name) || isSignatureAsset(name)
+	return isChecksumsAsset(name) || isSignatureAsset(name) || strings.HasSuffix(name, ".tar.gz")
 }
 
 // matchAsset picks the release binary asset for the running platform.

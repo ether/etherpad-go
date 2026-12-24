@@ -13,7 +13,7 @@ import (
 func TestMatchAsset(t *testing.T) {
 	assets := []ghAsset{
 		{Name: "checksums.txt"},
-		{Name: "etherpad-go-0.8.0-assets.tar.gz"}, // the built browser files, no binary
+		{Name: "etherpad-go-0.8.0-linux-amd64-assets.tar.gz"}, // the built browser files, no binary
 		{Name: "etherpad-go_linux_amd64"},
 		{Name: "etherpad-go_windows_amd64.exe"},
 		{Name: "etherpad-go_darwin_arm64"},
