@@ -68,7 +68,8 @@ test('makes chat stick to right side of the screen via settings, remove sticky v
 
     await enableStickyChatviaSettings(page);
     expect(await isChatBoxShown(page)).toBe(true);
-    expect(await isChatBoxSticky(page)).toBe(true);
+    // The class is set a moment after the click.
+    await expect(page.locator('#chatbox')).toHaveClass(/stickyChat/, { timeout: 5000 });
 
     await disableStickyChat(page);
     expect(await isChatBoxShown(page)).toBe(true);
