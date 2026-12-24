@@ -4,6 +4,7 @@ package slidescli
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -69,23 +71,23 @@ var errUsage = errors.New("usage")
 // Main is RunFromCLI without exiting.
 func Main(args []string, out, errOut io.Writer, getenv func(string) string) int {
 	cmd := &command{out: out, getenv: getenv}
-	fs := flag.NewFlagSet("slides", flag.ContinueOnError)
-	fs.SetOutput(errOut)
-	fs.StringVar(&cmd.key, "apikey", "", "a token (admin page or My tokens) with pad:read and pad:write, for servers that need a login\n(default: ETHERPAD_API_KEY, sent only to the server of <url> or ETHERPAD_URL)")
-	fs.BoolVar(&cmd.force, "force", false, "pull: overwrite changes in the folder that were not pushed")
-	fs.Usage = func() {
+	flags := flag.NewFlagSet("slides", flag.ContinueOnError)
+	flags.SetOutput(errOut)
+	flags.StringVar(&cmd.key, "apikey", "", "a token (admin page or My tokens) with pad:read and pad:write, for servers that need a login\n(default: ETHERPAD_API_KEY, sent only to the server of <url> or ETHERPAD_URL)")
+	flags.BoolVar(&cmd.force, "force", false, "pull: overwrite changes in the folder that were not pushed")
+	flags.Usage = func() {
 		fmt.Fprint(errOut, usage)
-		fs.PrintDefaults()
+		flags.PrintDefaults()
 	}
 	var words []string
 	for rest := args; ; { // options may stand anywhere
-		if err := fs.Parse(rest); err != nil {
+		if err := flags.Parse(rest); err != nil {
 			return 2
 		}
-		if fs.NArg() == 0 {
+		if flags.NArg() == 0 {
 			break
 		}
-		words, rest = append(words, fs.Arg(0)), fs.Args()[1:]
+		words, rest = append(words, flags.Arg(0)), flags.Args()[1:]
 	}
 	err := errUsage
 	if len(words) > 0 {
@@ -97,7 +99,7 @@ func Main(args []string, out, errOut io.Writer, getenv func(string) string) int 
 		}
 	}
 	if errors.Is(err, errUsage) {
-		fs.Usage()
+		flags.Usage()
 		return 2
 	}
 	if err != nil {
@@ -185,16 +187,25 @@ func (cmd *command) nothingToLose(dir string, from *origin, s *server) error {
 	if from.URL != s.page {
 		return fmt.Errorf("%s holds the presentation %s: choose another folder, or overwrite it with --force", dir, from.URL)
 	}
-	var would slidesio.Pushed
-	in := f.push(from)
-	in.DryRun = true
-	if err := s.do(http.MethodPost, "/folder", in, &would); err != nil {
+	// Compared here: what was not pushed stays on this computer.
+	mine, err := slidesfmt.Read(f.files, f.hashOf)
+	if err != nil {
 		return fmt.Errorf("cannot tell whether %s has changes of yours (overwrite it with --force): %w", dir, err)
 	}
-	if would.Changes > 0 {
-		return fmt.Errorf("%s has %d changes that are not on the server: push them, or overwrite them with --force", dir, would.Changes)
+	for _, route := range []string{fmt.Sprintf("/folder?revision=%d", from.Revision), "/folder"} {
+		var state slidesio.FolderState
+		if err := s.do(http.MethodGet, route, nil, &state); err != nil {
+			return err
+		}
+		base, err := slidesfmt.Read(state.Files, nil)
+		if err != nil {
+			return fmt.Errorf("the server's answer: %w", err)
+		}
+		if slidesfmt.Same(base, mine) {
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("%s has changes that are not on the server: push them, or overwrite them with --force", dir)
 }
 
 func (cmd *command) push(words []string) error {
@@ -242,7 +253,7 @@ func (cmd *command) push(words []string) error {
 			if i < 0 {
 				return fmt.Errorf("the image %s is neither in %s nor on the server", hash, filepath.Join(dir, slidesfmt.AssetDir))
 			}
-			if err := s.upload(f.images[i]); err != nil {
+			if err := s.upload(dir, f.images[i]); err != nil {
 				return fmt.Errorf("%s: %w", f.images[i].name, err)
 			}
 		}
@@ -266,11 +277,20 @@ func (cmd *command) push(words []string) error {
 
 // --- the folder -----------------------------------------------------------------
 
-type image struct{ name, hash, path string }
+type image struct{ name, hash string }
 
 type folder struct {
 	files  slidesfmt.Folder
 	images []image
+}
+
+func (f *folder) hashOf(name string) (string, bool) {
+	for _, im := range f.images {
+		if im.name == name {
+			return im.hash, true
+		}
+	}
+	return "", false
 }
 
 func (f *folder) push(from *origin) slidesio.Push {
@@ -284,8 +304,11 @@ func (f *folder) push(from *origin) slidesio.Push {
 	return in
 }
 
+// The folder may be a clone of somebody's repository: os.Root keeps every
+// read and write inside it, also through symbolic links.
+
 func readOrigin(dir string) (*origin, error) {
-	b, err := os.ReadFile(filepath.Join(dir, originFile))
+	b, err := readIn(dir, originFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -299,47 +322,59 @@ func readOrigin(dir string) (*origin, error) {
 	return &o, nil
 }
 
+func readIn(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(name)
+}
+
 // readFolder reads what belongs to the presentation; other files do not
 // matter. A folder without one is empty.
 func readFolder(dir string) (*folder, error) {
 	f := &folder{files: slidesfmt.Folder{}}
-	b, err := os.ReadFile(filepath.Join(dir, slidesfmt.DeckFile))
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return f, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	b, err := root.ReadFile(slidesfmt.DeckFile)
 	if err == nil {
 		f.files[slidesfmt.DeckFile] = string(b)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	entries, err := os.ReadDir(filepath.Join(dir, slidesfmt.SlideDir))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	for _, e := range entries {
-		if e.IsDir() || path.Ext(e.Name()) != ".md" || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, slidesfmt.SlideDir, e.Name()))
-		if err != nil {
+	for _, sub := range []string{slidesfmt.SlideDir, slidesfmt.AssetDir} {
+		entries, err := fs.ReadDir(root.FS(), sub)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
-		f.files[slidesfmt.SlideDir+"/"+e.Name()] = string(b)
-	}
-	entries, err = os.ReadDir(filepath.Join(dir, slidesfmt.AssetDir))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	for _, e := range entries {
-		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
+		for _, e := range entries {
+			if e.IsDir() || strings.HasPrefix(e.Name(), ".") || sub == slidesfmt.SlideDir && path.Ext(e.Name()) != ".md" {
+				continue
+			}
+			b, err := root.ReadFile(sub + "/" + e.Name())
+			if err != nil {
+				return nil, err
+			}
+			if sub == slidesfmt.SlideDir {
+				f.files[sub+"/"+e.Name()] = string(b)
+			} else {
+				f.images = append(f.images, image{e.Name(), hashOf(b)})
+			}
 		}
-		p := filepath.Join(dir, slidesfmt.AssetDir, e.Name())
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return nil, err
-		}
-		sum := sha256.Sum256(b)
-		f.images = append(f.images, image{e.Name(), hex.EncodeToString(sum[:]), p})
 	}
 	return f, nil
+}
+
+func hashOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 var (
@@ -350,32 +385,58 @@ var (
 
 // write makes the folder the state the server gave. Images keep the names
 // they have in the folder. The files come from the network: only names of
-// the format are written.
-func (s *server) write(dir string, state *slidesio.FolderState) error {
-	have, err := readFolder(dir)
-	if err != nil {
-		return err
-	}
-	names := map[string]string{} // by hash
-	for _, im := range have.images {
-		if names[im.hash] == "" || assetNameRe.MatchString(names[im.hash]) {
-			names[im.hash] = im.name
-		}
-	}
+// the format are written. When something fails, the folder is as before.
+func (s *server) write(dir string, state *slidesio.FolderState) (err error) {
 	for hash, name := range state.Assets {
 		if !hashRe.MatchString(hash) || !assetNameRe.MatchString(name) || !strings.HasPrefix(name, hash) {
 			return fmt.Errorf("the server named an image %q", name)
 		}
 	}
-	for _, sub := range []string{"", slidesfmt.SlideDir, slidesfmt.AssetDir} {
+	for file := range state.Files {
+		if file != slidesfmt.DeckFile && !slideFileRe.MatchString(file) {
+			return fmt.Errorf("the server named a file %q", file)
+		}
+	}
+	have, err := readFolder(dir)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	names := map[string]string{} // by hash
+	for _, im := range have.images {
+		if !assetNameRe.MatchString(im.name) || names[im.hash] == "" && strings.HasPrefix(im.name, im.hash) {
+			names[im.hash] = im.name
+			continue
+		}
+		// Named after another image, say after a tool changed it in place.
+		if other, _, _ := strings.Cut(im.name, "."); other != im.hash && state.Assets[other] == im.name && state.Assets[im.hash] == "" {
+			return fmt.Errorf("%s/%s is not the image its name says: rename it", slidesfmt.AssetDir, im.name)
+		}
+	}
+	for _, sub := range []string{slidesfmt.SlideDir, slidesfmt.AssetDir} {
 		if sub == slidesfmt.AssetDir && len(state.Assets) == 0 {
 			continue
 		}
-		if err := os.MkdirAll(filepath.Join(dir, sub), 0o777); err != nil {
+		if err := root.MkdirAll(sub, 0o777); err != nil {
 			return err
 		}
 	}
-	// The images first: the slides name them.
+
+	c := &changes{root: root}
+	defer func() {
+		if err != nil {
+			c.undo()
+		}
+	}()
+	// First everything that can fail for long: the images from the server.
 	for hash, name := range state.Assets {
 		if names[hash] != "" {
 			continue
@@ -384,53 +445,125 @@ func (s *server) write(dir string, state *slidesio.FolderState) error {
 		if err != nil {
 			return fmt.Errorf("image %s: %w", name, err)
 		}
-		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != hash {
+		if hashOf(data) != hash {
 			return fmt.Errorf("image %s arrived damaged", name)
 		}
-		if err := writeFile(filepath.Join(dir, slidesfmt.AssetDir, name), data); err != nil {
+		if err := c.stage(slidesfmt.AssetDir+"/"+name, data); err != nil {
 			return err
 		}
 		names[hash] = name
 	}
-
 	for file, text := range state.Files {
-		if file != slidesfmt.DeckFile && !slideFileRe.MatchString(file) {
-			return fmt.Errorf("the server named a file %q", file)
-		}
 		if file != slidesfmt.DeckFile {
 			text = renamed(text, state.Assets, names)
 		}
 		// Unchanged files keep their time, and their line ends.
-		if strings.ReplaceAll(have.files[file], "\r\n", "\n") == text {
-			continue
-		}
-		if err := writeFile(filepath.Join(dir, filepath.FromSlash(file)), []byte(text)); err != nil {
-			return err
-		}
-	}
-	for file := range have.files {
-		if _, ok := state.Files[file]; !ok {
-			if err := os.Remove(filepath.Join(dir, filepath.FromSlash(file))); err != nil {
+		if strings.ReplaceAll(have.files[file], "\r\n", "\n") != text {
+			if err := c.stage(file, []byte(text)); err != nil {
 				return err
 			}
 		}
 	}
-	// Images that pull once wrote and nobody uses any more; those with a
-	// name of their own are the person's.
-	for _, im := range have.images {
-		if _, used := state.Assets[im.hash]; assetNameRe.MatchString(im.name) && strings.HasPrefix(im.name, im.hash) && (!used || names[im.hash] != im.name) {
-			if err := os.Remove(im.path); err != nil {
-				return err
-			}
-		}
-	}
-
 	o, err := yaml.Marshal(origin{s.page, state.Revision, state.Saved})
 	if err != nil {
 		return err
 	}
 	head := "# Written by \"etherpad-go slides\". Commit it: push needs it to merge.\n"
-	return writeFile(filepath.Join(dir, originFile), append([]byte(head), o...))
+	if err := c.stage(originFile, append([]byte(head), o...)); err != nil {
+		return err
+	}
+
+	for file := range have.files {
+		if _, ok := state.Files[file]; !ok {
+			c.remove = append(c.remove, file)
+		}
+	}
+	for _, im := range have.images {
+		// Images under a hash's name are pull's own: they go when nobody
+		// uses them, or when the server has them and they go by another
+		// name. Those with a name of their own are the person's.
+		_, used := state.Assets[im.hash]
+		own := strings.HasPrefix(im.name, im.hash)
+		name := slidesfmt.AssetDir + "/" + im.name
+		if assetNameRe.MatchString(im.name) && (own && !used || used && names[im.hash] != im.name) && !c.writes(name) {
+			c.remove = append(c.remove, name)
+		}
+	}
+	return c.commit()
+}
+
+// changes are changes of files that happen together or not at all: new files
+// are complete under other names before the first old one goes.
+type changes struct {
+	root   *os.Root
+	staged [][2]string // the temporary name, the name
+	remove []string
+	back   [][2]string // old files: the temporary name, the name
+	made   []string
+}
+
+func (c *changes) temp() string { return ".slides-" + rand.Text() }
+
+func (c *changes) writes(name string) bool {
+	return slices.ContainsFunc(c.staged, func(s [2]string) bool { return s[1] == name })
+}
+
+func (c *changes) stage(name string, data []byte) error {
+	mode := os.FileMode(0o666)
+	if st, err := c.root.Stat(name); err == nil {
+		mode = st.Mode().Perm()
+	}
+	tmp := path.Join(path.Dir(name), c.temp())
+	c.staged = append(c.staged, [2]string{tmp, name})
+	return c.root.WriteFile(tmp, data, mode)
+}
+
+func (c *changes) commit() error {
+	aside := func(name string) error {
+		if st, err := c.root.Lstat(name); errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		} else if st.IsDir() {
+			return fmt.Errorf("%s is a folder", name)
+		}
+		tmp := path.Join(path.Dir(name), c.temp())
+		if err := c.root.Rename(name, tmp); err != nil {
+			return err
+		}
+		c.back = append(c.back, [2]string{tmp, name})
+		return nil
+	}
+	for _, name := range c.remove {
+		if err := aside(name); err != nil {
+			return err
+		}
+	}
+	for _, s := range c.staged {
+		if err := aside(s[1]); err != nil {
+			return err
+		}
+		if err := c.root.Rename(s[0], s[1]); err != nil {
+			return err
+		}
+		c.made = append(c.made, s[1])
+	}
+	for _, b := range c.back {
+		_ = c.root.Remove(b[0])
+	}
+	return nil
+}
+
+func (c *changes) undo() {
+	for _, name := range c.made {
+		_ = c.root.Remove(name)
+	}
+	for _, b := range c.back {
+		_ = c.root.Rename(b[0], b[1])
+	}
+	for _, s := range c.staged {
+		_ = c.root.Remove(s[0])
+	}
 }
 
 // renamed puts the folder's names of the images into the front matter.
@@ -448,29 +581,6 @@ func renamed(text string, assets, names map[string]string) string {
 		}
 	}
 	return head + "\n---\n" + body
-}
-
-func writeFile(name string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(name), ".slides-*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(data)
-	if err2 := tmp.Close(); err == nil {
-		err = err2
-	}
-	if err == nil {
-		mode := os.FileMode(0o644)
-		if st, err := os.Stat(name); err == nil {
-			mode = st.Mode().Perm()
-		}
-		_ = os.Chmod(tmp.Name(), mode)
-		err = os.Rename(tmp.Name(), name)
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-	}
-	return err
 }
 
 func folderName(pad string) string {
@@ -547,8 +657,8 @@ func (s *server) do(method, route string, in, out any) error {
 	return nil
 }
 
-func (s *server) upload(im image) error {
-	data, err := os.ReadFile(im.path)
+func (s *server) upload(dir string, im image) error {
+	data, err := readIn(dir, slidesfmt.AssetDir+"/"+im.name)
 	if err != nil {
 		return err
 	}

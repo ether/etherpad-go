@@ -44,8 +44,6 @@ type Push struct {
 	Files slidesfmt.Folder `json:"files"`
 	// Assets are the hashes of the images by the names of their files.
 	Assets map[string]string `json:"assets,omitempty"`
-	// DryRun only tells what would change.
-	DryRun bool `json:"dryRun,omitempty"`
 }
 
 // Pushed answers a push.
@@ -61,17 +59,20 @@ type Pushed struct {
 	Folder *FolderState `json:"folder,omitempty"`
 }
 
-func folderState(store *lib.InitStore, padId string) (*FolderState, error) {
+// folderState is the presentation at a revision, or now (-1).
+func folderState(store *lib.InitStore, padId string, rev int) (*FolderState, error) {
 	manager := store.Handler.SlidesManager()
-	_, head, err := manager.State(padId)
+	if rev < 0 {
+		var err error
+		if _, rev, err = manager.State(padId); err != nil {
+			return nil, err
+		}
+	}
+	deck, saved, err := manager.At(padId, rev)
 	if err != nil {
 		return nil, err
 	}
-	deck, saved, err := manager.At(padId, head)
-	if err != nil {
-		return nil, err
-	}
-	out := &FolderState{State: State{head, savedText(saved)}, Assets: map[string]string{}}
+	out := &FolderState{State: State{rev, savedText(saved)}, Assets: map[string]string{}}
 	for hash := range assetsOf(deck) {
 		mime, err := store.Store.SlidesAssetMime(padId, hash)
 		if err != nil {
@@ -102,8 +103,19 @@ func assetsOf(deck *slides.Deck) map[string]bool {
 	return out
 }
 
+// getFolder handles GET …/folder, with ?revision= for an earlier one.
 func getFolder(store *lib.InitStore, padId string, c fiber.Ctx) error {
-	state, err := folderState(store, padId)
+	rev := -1
+	if q := c.Query("revision"); q != "" {
+		var err error
+		if rev, err = strconv.Atoi(q); err != nil || rev < 0 {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid revision")
+		}
+	}
+	state, err := folderState(store, padId, rev)
+	if errors.Is(err, slidesdoc.ErrNoRevision) {
+		return fiber.NewError(fiber.StatusNotFound, "the presentation has no such revision")
+	}
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "could not load the presentation")
 	}
@@ -123,20 +135,14 @@ func pushFolder(store *lib.InitStore, a access) fiber.Handler {
 			return fiber.NewError(fiber.StatusBadRequest, "too many files")
 		}
 		id := c.Params("pad")
+		author, err := a.author(c, true)
+		if err != nil {
+			return err
+		}
 		padId, err := docaccess.Existing(store, id, "slides")
 		exists := err == nil
-		var author string
-		if exists {
-			// Before anything else, so that nobody learns about a pad that
-			// is not theirs to use.
-			if author, err = a.author(c, !in.DryRun); err != nil {
-				return err
-			}
-		} else {
-			if author, err = a.author(c, true); err != nil {
-				return err
-			}
-			if in.Base != nil || in.DryRun {
+		if !exists {
+			if in.Base != nil {
 				return fiber.NewError(fiber.StatusNotFound, "there is no presentation "+strconv.Quote(id))
 			}
 			if padId, err = store.PadManager.SanitizePadId(id); err != nil {
@@ -224,9 +230,6 @@ func push(store *lib.InitStore, padId, author string, in Push, folder *slidesfmt
 		return nil, fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 	out := &Pushed{Changes: len(ops), Notes: notes}
-	if in.DryRun {
-		return out, nil
-	}
 
 	known := assetsOf(base)
 	for hash := range assetsOf(doc.Deck()) {
@@ -265,7 +268,7 @@ func push(store *lib.InitStore, padId, author string, in Push, folder *slidesfmt
 		// Nothing is lost: pushing again goes on where this one stopped.
 		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "not everything could be stored, please push again")
 	}
-	if out.Folder, err = folderState(store, padId); err != nil {
+	if out.Folder, err = folderState(store, padId, -1); err != nil {
 		return nil, unavailable
 	}
 	return out, nil

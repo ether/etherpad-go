@@ -316,38 +316,42 @@ var ErrNoRevision = errors.New("deck has no such revision")
 // two together name a state: a deck that was deleted and made anew has the
 // same revisions, but saved at other times.
 func (m *Manager) At(padId string, rev int) (deck *slides.Deck, savedMillis int64, err error) {
+	var log []slides.Op
 	err = m.withDoc(padId, func(e *entry) error {
 		if rev < 0 || rev > e.doc.Head() {
 			return ErrNoRevision
 		}
-		if savedMillis, err = m.savedAt(padId, rev); err != nil {
-			return err
-		}
 		if rev == e.doc.Head() {
 			deck = e.doc.Deck().Clone()
-			return nil
 		}
-		base, err := m.store.GetDocOps(padId, 0, 0)
-		if err != nil {
-			return storeErr(err)
-		}
-		if len(*base) != 1 {
-			return ErrNoRevision
-		}
-		var d slides.Deck
-		if err := json.Unmarshal([]byte((*base)[0].Op), &d); err != nil {
-			return fmt.Errorf("deck %s: base: %w", padId, err)
-		}
-		for _, op := range e.doc.Log()[:rev] {
-			// As logged: rebased, for exactly this state.
-			if err := d.Apply(op); err != nil {
-				return fmt.Errorf("deck %s: replaying: %w", padId, err)
-			}
-		}
-		deck = &d
+		log = e.doc.Log()[:rev:rev] // stored ops never change
 		return nil
 	})
-	return deck, savedMillis, err
+	if err != nil {
+		return nil, 0, err
+	}
+	if savedMillis, err = m.savedAt(padId, rev); err != nil || deck != nil {
+		return deck, savedMillis, err
+	}
+	// Replaying takes a while, and nobody waits for it.
+	base, err := m.store.GetDocOps(padId, 0, 0)
+	if err != nil {
+		return nil, 0, storeErr(err)
+	}
+	if len(*base) != 1 {
+		return nil, 0, ErrNoRevision
+	}
+	deck = &slides.Deck{}
+	if err := json.Unmarshal([]byte((*base)[0].Op), deck); err != nil {
+		return nil, 0, fmt.Errorf("deck %s: base: %w", padId, err)
+	}
+	for _, op := range log {
+		// As logged: rebased, for exactly this state.
+		if err := deck.Apply(op); err != nil {
+			return nil, 0, fmt.Errorf("deck %s: replaying: %w", padId, err)
+		}
+	}
+	return deck, savedMillis, nil
 }
 
 func (m *Manager) savedAt(padId string, rev int) (int64, error) {

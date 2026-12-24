@@ -267,6 +267,40 @@ func TestAnotherKindOfElement(t *testing.T) {
 	assert.Equal(t, "title body logo", strings.Join(ids(s.Elements, deckElemID), " "))
 }
 
+// Someone else made the box an image under the same id.
+func TestElementReplacedMeanwhile(t *testing.T) {
+	for _, change := range []bool{false, true} {
+		doc := talk(t)
+		base, rev := doc.Deck().Clone(), doc.Head()
+		f := write(t, base)
+		submit(t, doc, slides.Op{Type: slides.OpDeleteElement, Slide: "a", Element: "body"})
+		submit(t, doc, slides.Op{Type: slides.OpAddElement, Slide: "a", Element: "body", ElementData: &slides.Element{Id: "body", Type: slides.TypeImage, Asset: hash}})
+		if change {
+			edit(f, "slides/02-a.md", "one two", "one 2")
+		}
+		assert.Len(t, push(t, doc, base, rev, f), map[bool]int{true: 1}[change])
+		assert.Equal(t, slides.TypeImage, boxOf(doc.Deck(), "a", "body").Type)
+		if change {
+			assert.Equal(t, "one 2 three\nfour five six\n", boxOf(doc.Deck(), "a", "body-2").Text.Text)
+		}
+	}
+}
+
+func TestSame(t *testing.T) {
+	d := talk(t).Deck()
+	f := write(t, d)
+	base := read(t, f)
+	assert.True(t, Same(base, read(t, f)))
+	for _, c := range [][3]string{{DeckFile, "  - a\n  - b\n", "  - b\n  - a\n"}, {DeckFile, "title: ", "title: x"}, {"slides/02-a.md", "one two", "one 2"}, {"slides/02-a.md", "x: 115.2", "x: 115"}} {
+		g := maps.Clone(f)
+		g[c[0]] = strings.Replace(g[c[0]], c[1], c[2], 1)
+		if c[0] == DeckFile && c[2] == "title: x" {
+			g[c[0]] = strings.Replace(f[c[0]], `title: ""`, "title: x", 1)
+		}
+		assert.False(t, Same(base, read(t, g)), c[2])
+	}
+}
+
 func TestAllSlidesReplaced(t *testing.T) {
 	doc := slides.NewDocument(slides.NewDeck())
 	base := doc.Deck().Clone()

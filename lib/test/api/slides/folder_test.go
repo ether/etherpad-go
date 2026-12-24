@@ -114,7 +114,7 @@ func testDeckFolder(t *testing.T, ds testutils.TestDataStore) {
 	require.NoError(t, err)
 	edit(yours, "slides/01-intro.md", "# Hello", "# Oh, **Hello**")
 	edit(yours, "slides/02-end.md", "#000", "#111111")
-	assert.Contains(t, run(1, "pull", yours), "2 changes that are not on the server")
+	assert.Contains(t, run(1, "pull", yours), "has changes that are not on the server")
 	run(0, "push", yours)
 	assert.Contains(t, get(yours, "slides/01-intro.md"), "# Oh, **Hello** world\n")
 	assert.Contains(t, get(yours, "slides/01-intro.md"), "Do smile\n")
@@ -160,6 +160,58 @@ func testDeckFolder(t *testing.T, ds testutils.TestDataStore) {
 	run(0, "pull", mine)
 	assert.NoFileExists(t, filepath.Join(yours, "assets", entries[0].Name()))
 	assert.FileExists(t, filepath.Join(mine, "assets", "logo.png"))
+
+	// An image a tool changed in place is a new image.
+	var smaller bytes.Buffer
+	require.NoError(t, png.Encode(&smaller, image.NewRGBA(image.Rect(0, 0, 3, 2))))
+	canonical := entries[0].Name()
+	put(yours, "assets/"+canonical, pic.String())
+	put(yours, "slides/x.md", "---\nid: x\nelements:\n  - {id: i, type: image, x: 0, y: 0, w: 3, h: 2, asset: "+`"`+canonical+`"`+"}\n---\n")
+	edit(yours, "deck.yaml", "  - end\n", "  - end\n  - x\n")
+	run(0, "push", yours)
+	put(yours, "assets/"+canonical, smaller.String())
+	run(0, "push", yours)
+	now, err := os.ReadDir(filepath.Join(yours, "assets"))
+	require.NoError(t, err)
+	require.Len(t, now, 1)
+	assert.NotEqual(t, canonical, now[0].Name())
+	assert.Equal(t, smaller.String(), get(yours, "assets/"+now[0].Name()))
+	run(0, "pull", mine)
+
+	// A cloned folder cannot make the command write or read elsewhere.
+	outside := t.TempDir()
+	put(outside, "01-intro.md", "theirs")
+	trap := filepath.Join(dir, "trap")
+	run(0, "pull", page, trap)
+	require.NoError(t, os.RemoveAll(filepath.Join(trap, "slides")))
+	if os.Symlink(outside, filepath.Join(trap, "slides")) == nil {
+		assert.Contains(t, run(1, "pull", "--force", trap), "escapes")
+		run(1, "push", trap)
+		assert.Equal(t, "theirs", get(outside, "01-intro.md"))
+	}
+
+	// When a file cannot be written, nothing is.
+	stuck := filepath.Join(dir, "stuck")
+	run(0, "pull", page, stuck)
+	edit(mine, "slides/01-intro.md", "big", "great")
+	edit(mine, "deck.yaml", "  - end\n", "  - end\n  - last\n")
+	put(mine, "slides/last.md", "---\nid: last\n---\n")
+	run(0, "push", mine)
+	require.NoError(t, os.MkdirAll(filepath.Join(stuck, "slides", "03-last.md", "full"), 0o755))
+	require.NoError(t, os.Remove(filepath.Join(stuck, "slides", "03-x.md")))
+	files := func(dir string) (out []string) {
+		require.NoError(t, filepath.WalkDir(dir, func(p string, e os.DirEntry, err error) error {
+			if err == nil && !e.IsDir() {
+				b, _ := os.ReadFile(p)
+				out = append(out, p+"\n"+string(b))
+			}
+			return err
+		}))
+		return out
+	}
+	before := files(stuck)
+	assert.Contains(t, run(1, "pull", "--force", stuck), "is a folder")
+	assert.Equal(t, before, files(stuck))
 
 	// Read-only links read.
 	ro := store.SecurityManager.ReadOnlyManager.GetReadOnlyId("talk")

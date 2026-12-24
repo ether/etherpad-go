@@ -324,7 +324,14 @@ func (m *merger) slide(was, want *Slide) error {
 			order = append(order, id)
 			continue
 		}
-		if prev != nil && cur != nil && !replaced(prev, e) {
+		if prev != nil && cur != nil && cur.Type != prev.Type {
+			// Others made it another kind of element meanwhile.
+			if equalElements(prev, e) {
+				order = append(order, id)
+				continue
+			}
+			e = filledElement(e, prev)
+		} else if prev != nil && cur != nil && !replaced(prev, e) {
 			if err := m.element(want.ID, prev, e); err != nil {
 				return fmt.Errorf("%s: element %s: %w", where, e.Id, err)
 			}
@@ -560,4 +567,10 @@ func (t Text) orEmpty() Text {
 		return Text{{}}
 	}
 	return t
+}
+
+// Same reports whether folder says nothing else than base.
+func Same(base, folder *Deck) bool {
+	return base.Title == folder.Title && base.Width == folder.Width && base.Height == folder.Height && base.Theme == folder.Theme &&
+		slices.EqualFunc(base.Slides, folder.Slides, func(a, b *Slide) bool { return a.ID == b.ID && equalSlides(a, b) })
 }
