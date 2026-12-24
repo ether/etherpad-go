@@ -217,7 +217,7 @@ func testDeckFolder(t *testing.T, ds testutils.TestDataStore) {
 	ro := store.SecurityManager.ReadOnlyManager.GetReadOnlyId("talk")
 	theirs := filepath.Join(dir, "theirs")
 	run(0, "pull", strings.Replace(page, "talk", ro, 1), theirs)
-	edit(theirs, "slides/01-intro.md", "big", "bad")
+	edit(theirs, "slides/01-intro.md", "great", "bad")
 	assert.Contains(t, run(1, "push", theirs), "does not allow this (403)")
 
 	assert.Contains(t, run(1, "pull", strings.Replace(page, "talk", "nobody", 1), filepath.Join(dir, "x")), "not found")
@@ -258,7 +258,7 @@ func testTokens(t *testing.T, ds testutils.TestDataStore, page, dir string) {
 	file := filepath.Join(here, "slides", "01-intro.md")
 	b, err := os.ReadFile(file)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(file, bytes.Replace(b, []byte("big"), []byte("small"), 1), 0o644))
+	require.NoError(t, os.WriteFile(file, bytes.Replace(b, []byte("great"), []byte("small"), 1), 0o644))
 	assert.Contains(t, run(1, "push", "--apikey", reader, here), "does not allow this (403)")
 
 	// The address in the folder may be anybody's: it gets no token unasked.
@@ -267,7 +267,7 @@ func testTokens(t *testing.T, ds testutils.TestDataStore, page, dir string) {
 	require.NoError(t, err)
 	thief := fiber.New()
 	thief.Use(func(c fiber.Ctx) error {
-		got <- strings.Clone(c.Get("Authorization"))
+		got <- c.Method() + strings.Clone(c.Get("Authorization")) + string(c.Body())
 		return c.SendStatus(500)
 	})
 	go func() { _ = thief.Listener(ln, fiber.ListenConfig{DisableStartupMessage: true}) }()
@@ -278,8 +278,10 @@ func testTokens(t *testing.T, ds testutils.TestDataStore, page, dir string) {
 	host := strings.TrimSuffix(strings.TrimPrefix(page, "http://"), "/d/talk")
 	require.NoError(t, os.WriteFile(origin, bytes.Replace(good, []byte(host), []byte(ln.Addr().String()), 1), 0o644))
 	env["ETHERPAD_URL"] = "http://" + host
+	run(1, "pull", here) // nor what was not pushed
+	assert.Equal(t, "GET", <-got)
 	run(1, "push", here)
-	assert.Empty(t, <-got)
+	assert.True(t, strings.HasPrefix(<-got, "POST{"))
 
 	require.NoError(t, os.WriteFile(origin, good, 0o644))
 	env["ETHERPAD_API_KEY"] = writer
