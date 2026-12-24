@@ -18,8 +18,9 @@ type SlidesAssetMethods interface {
 	// GetSlidesAsset returns an image of the pad, nil if it has none by
 	// that hash.
 	GetSlidesAsset(padId, hash string) (*db.SlidesAssetDB, error)
-	// HasSlidesAsset is GetSlidesAsset without reading the image.
-	HasSlidesAsset(padId, hash string) (bool, error)
+	// SlidesAssetMime is the type of an image of the pad, "" if it has none
+	// by that hash. The image itself is not read.
+	SlidesAssetMime(padId, hash string) (string, error)
 	// SlidesAssetsSize is how many bytes the pad's images take.
 	SlidesAssetsSize(padId string) (int64, error)
 }
@@ -41,10 +42,12 @@ func getSlidesAsset(d *sql.DB, padId, hash string) (*db.SlidesAssetDB, error) {
 	return &a, nil
 }
 
-func hasSlidesAsset(d *sql.DB, padId, hash string) (bool, error) {
-	var n int
-	err := d.QueryRow(`SELECT COUNT(*) FROM slides_asset WHERE id = ? AND hash = ?`, padId, hash).Scan(&n)
-	return n > 0, err
+func slidesAssetMime(d *sql.DB, padId, hash string) (mime string, err error) {
+	err = d.QueryRow(`SELECT mime FROM slides_asset WHERE id = ? AND hash = ?`, padId, hash).Scan(&mime)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return mime, err
 }
 
 func slidesAssetsSize(d *sql.DB, padId string) (n int64, err error) {
@@ -60,8 +63,8 @@ func (d SQLiteDB) GetSlidesAsset(padId, hash string) (*db.SlidesAssetDB, error) 
 	return getSlidesAsset(d.sqlDB, padId, hash)
 }
 
-func (d SQLiteDB) HasSlidesAsset(padId, hash string) (bool, error) {
-	return hasSlidesAsset(d.sqlDB, padId, hash)
+func (d SQLiteDB) SlidesAssetMime(padId, hash string) (string, error) {
+	return slidesAssetMime(d.sqlDB, padId, hash)
 }
 
 func (d SQLiteDB) SlidesAssetsSize(padId string) (int64, error) {
@@ -77,8 +80,8 @@ func (d MysqlDB) GetSlidesAsset(padId, hash string) (*db.SlidesAssetDB, error) {
 	return getSlidesAsset(d.sqlDB, padId, hash)
 }
 
-func (d MysqlDB) HasSlidesAsset(padId, hash string) (bool, error) {
-	return hasSlidesAsset(d.sqlDB, padId, hash)
+func (d MysqlDB) SlidesAssetMime(padId, hash string) (string, error) {
+	return slidesAssetMime(d.sqlDB, padId, hash)
 }
 
 func (d MysqlDB) SlidesAssetsSize(padId string) (int64, error) {
@@ -105,11 +108,13 @@ func (d PostgresDB) GetSlidesAsset(padId, hash string) (*db.SlidesAssetDB, error
 	return &a, nil
 }
 
-func (d PostgresDB) HasSlidesAsset(padId, hash string) (bool, error) {
-	var n int
-	err := d.pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM slides_asset WHERE id = $1 AND hash = $2`, padId, hash).Scan(&n)
-	return n > 0, err
+func (d PostgresDB) SlidesAssetMime(padId, hash string) (mime string, err error) {
+	err = d.pool.QueryRow(context.Background(),
+		`SELECT mime FROM slides_asset WHERE id = $1 AND hash = $2`, padId, hash).Scan(&mime)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return mime, err
 }
 
 func (d PostgresDB) SlidesAssetsSize(padId string) (n int64, err error) {
@@ -143,11 +148,10 @@ func (m *MemoryDataStore) GetSlidesAsset(padId, hash string) (*db.SlidesAssetDB,
 	return &a, nil
 }
 
-func (m *MemoryDataStore) HasSlidesAsset(padId, hash string) (bool, error) {
+func (m *MemoryDataStore) SlidesAssetMime(padId, hash string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, ok := m.slidesAssets[padId][hash]
-	return ok, nil
+	return m.slidesAssets[padId][hash].Mime, nil
 }
 
 func (m *MemoryDataStore) SlidesAssetsSize(padId string) (n int64, err error) {

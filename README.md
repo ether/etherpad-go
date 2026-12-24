@@ -258,6 +258,14 @@ how it works, the settings and a Kubernetes example.
 
 ---
 
+## Presentations in Git
+
+`etherpad-go slides pull` and `push` keep a presentation as a folder of text
+files, one Markdown file per slide, and merge changes from both sides. See
+[doc/slides.md](doc/slides.md).
+
+---
+
 ## Building from Source
 
 ### Requirements

@@ -106,6 +106,13 @@ func (p *PadMessageHandler) flushSlides(padId string, except string, sender *Cli
 	p.slides.sent[padId] = sheetProgress{epoch: epoch, rev: head}
 }
 
+// BroadcastSlides sends everyone in a deck the ops that were stored outside
+// the websocket (a pushed folder). The caller holds the pad's write lock.
+func (p *PadMessageHandler) BroadcastSlides(padId string, rev int) {
+	p.flushSlides(padId, "", nil, 0)
+	p.publish(cluster.Event{Kind: cluster.KindRevision, Pad: padId, Rev: rev})
+}
+
 // EnqueueSlidesOp applies a SLIDES_OP under the pad's write lock, so each
 // deck keeps one total order of apply and broadcast.
 func (p *PadMessageHandler) EnqueueSlidesOp(client *Client, msg ws.SlidesOpIncoming) {

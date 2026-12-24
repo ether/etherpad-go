@@ -397,8 +397,9 @@ func isAdminPath(path string) bool {
 // loginFlowPrefixes are the login's own pages (the OpenID Connect
 // provider and the pads' login): they hold no pad data and must be
 // reachable to log in at all, also when visitors may do nothing. The
-// provider's endpoints check their tokens themselves.
-var loginFlowPrefixes = []string{"/oauth2/", "/.well-known/"}
+// provider's endpoints check their tokens themselves, and so do the
+// presentations' for tokens (lib/api/slidesio).
+var loginFlowPrefixes = []string{"/oauth2/", "/.well-known/", "/api/decks/"}
 
 // loginFlowPages are the pads' login (lib/api/padlogin), and the MCP
 // server (lib/api/mcp), which checks its bearer tokens itself.
