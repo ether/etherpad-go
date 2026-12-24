@@ -246,8 +246,6 @@ jobs:
             arch: amd64
           - os: ubuntu-24.04-arm
             arch: arm64
-          - os: macos-latest
-            arch: amd64
           - os: windows-latest
             arch: amd64
     runs-on: ${{ matrix.os }}
@@ -764,6 +762,22 @@ jobs:
           path: binaries/
           pattern: binary-*
           merge-multiple: true
+
+      - name: Download built frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: built-assets
+          path: frontend/assets/
+
+      - name: Pack built frontend
+        # For packagers who build from source without Node.js and pnpm, see
+        # doc/packaging.md. Unpacked over the source it fills in assets/js and
+        # assets/css/build. Sorted and with fixed times and owners, so that
+        # the same files give the same archive.
+        run: |
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
+            --mtime="@$(git log -1 --format=%ct)" -C frontend -cf - assets \
+            | gzip -9n > "binaries/etherpad-go-${GITHUB_REF_NAME#v}-assets.tar.gz"
 
       - name: Generate checksums
         # The self-updater (lib/updater) requires a checksums asset to verify
