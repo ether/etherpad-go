@@ -15,6 +15,7 @@ import (
 	"github.com/ether/etherpad-go/lib/migration"
 	server2 "github.com/ether/etherpad-go/lib/server"
 	settings2 "github.com/ether/etherpad-go/lib/settings"
+	"github.com/ether/etherpad-go/lib/slidescli"
 	"github.com/ether/etherpad-go/lib/utils"
 )
 
@@ -62,6 +63,9 @@ func main() {
 		case "admin":
 			admincli.RunFromCLI(setupLogger, os.Args[2:])
 			return
+		case "slides":
+			slidescli.RunFromCLI(os.Args[2:])
+			return
 		case "loadtest":
 			loadtest.RunFromCLI(setupLogger, os.Args[2:])
 			return
@@ -87,6 +91,7 @@ func main() {
 			fmt.Println("  cli        Interactive CLI for pads")
 			fmt.Println("  admin      Create admins, reset passwords, list accounts (admin create <username>)")
 			fmt.Println("  compact    Compact the revision history of pads (one, --all or --older-than <days>)")
+			fmt.Println("  slides     Keep a presentation in Git as a folder of text files (slides pull, slides push)")
 			fmt.Println("  loadtest   Run a load test on a single pad")
 			fmt.Println("  multiload  Run a multi-pad load test")
 			fmt.Println("  clusterbench  Edit one pad through several instances; measure latency and check for lost changes")
