@@ -56,16 +56,22 @@ moment, limited to the token's scopes and pad pattern.
 
 | Tool | Scope | What it does |
 |------|-------|--------------|
-| `list_pads` | `pad:read` | Lists the text pads the token may read, page by page (`query`, `limit`, `cursor`). |
+| `list_pads` | `pad:read` | Lists the pads the token may read with their type (`text`, `slides`), page by page (`query`, `limit`, `cursor`). |
 | `read_pad` | `pad:read` | Returns a pad's text and revision. |
 | `create_pad` | `pad:create` | Creates a pad, failing if it exists. Group pads (`g.…$name`) belong to the group API. |
 | `append_text` | `pad:write` | Adds text at the end of the pad. |
 | `replace_text` | `pad:write` | Replaces text that occurs exactly once, or every occurrence (`all`, at most 100). |
 | `set_text` | `pad:write` | Replaces the whole text. |
+| `read_deck` | `pad:read` | Returns a presentation, or one slide, as text ([the format it has in Git](slides.md)). |
+| `create_deck` | `pad:create` | Creates a presentation with a title and slides, failing if the pad exists. |
+| `add_slide` | `pad:write` | Adds a slide with a layout, title, content, notes and background. |
+| `update_slide` | `pad:write` | Changes texts, notes, background or visibility of a slide. |
+| `move_slide`, `delete_slide` | `pad:write` | Order and removal of slides. |
+| `set_element` | `pad:write` | Moves, resizes or styles an element. |
 | `read_chat` | `pad:read` | Returns the last chat messages. |
 | `send_chat` | `chat:write` | Writes in the pad's chat. |
 
-The tools work on text pads. Sheets are not supported yet.
+The chat tools work on text pads and presentations. Sheets are not supported yet.
 
 ## Who writes
 
@@ -80,3 +86,10 @@ me".
 of the pad stay, and people editing the pad at the same time keep their changes: the edit takes the
 pad's lock and reaches every open pad, on every instance, like a change typed in the pad.
 `set_text` replaces everything for the new revision. The history keeps every earlier revision.
+
+The tools that change a presentation take the revision the client read (`read_deck` and every change
+return it; it is a name, not a number to count with). The change is made against
+that revision and merged with what others did since, like a `slides push`: what a person typed
+meanwhile stays, and a slide someone changed is not deleted. The answer has the slide as it is now,
+the new revision, and the other slides that changed meanwhile (`changedMeanwhile`). Everyone who has
+the presentation open watches the changes live.

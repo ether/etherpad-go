@@ -249,22 +249,7 @@ func push(store *lib.InitStore, padId, author string, in Push, folder *slidesfmt
 		return &Pushed{Missing: out.Missing}, nil
 	}
 
-	head := 0
-	for i, op := range ops {
-		if op.BaseRev == slidesfmt.AtHead {
-			if _, op.BaseRev, err = manager.State(padId); err != nil {
-				break
-			}
-		}
-		if _, head, _, err = manager.SubmitOnce(padId, op, &author, time.Now().UnixMilli()); err != nil {
-			store.Logger.Warnf("push into %s stopped after %d of %d changes: %v", padId, i, len(ops), err)
-			break
-		}
-	}
-	if head > 0 {
-		store.Handler.BroadcastSlides(padId, head)
-	}
-	if err != nil {
+	if err := Store(store, padId, author, ops); err != nil {
 		// Nothing is lost: pushing again goes on where this one stopped.
 		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "not everything could be stored, please push again")
 	}
@@ -272,4 +257,30 @@ func push(store *lib.InitStore, padId, author string, in Push, folder *slidesfmt
 		return nil, unavailable
 	}
 	return out, nil
+}
+
+// Store stores merged ops (slidesfmt.Merge) as author's and shows them to
+// everyone who has the presentation open. The caller holds the pad's lock
+// since it copied the document.
+func Store(store *lib.InitStore, padId, author string, ops []slides.Op) error {
+	manager := store.Handler.SlidesManager()
+	head := 0
+	var err error
+	for i, op := range ops {
+		if op.BaseRev == slidesfmt.AtHead {
+			if _, op.BaseRev, err = manager.State(padId); err != nil {
+				break
+			}
+		}
+		var rev int
+		if _, rev, _, err = manager.SubmitOnce(padId, op, &author, time.Now().UnixMilli()); err != nil {
+			store.Logger.Warnf("change of %s stopped after %d of %d ops: %v", padId, i, len(ops), err)
+			break
+		}
+		head = rev
+	}
+	if head > 0 {
+		store.Handler.BroadcastSlides(padId, head)
+	}
+	return err
 }

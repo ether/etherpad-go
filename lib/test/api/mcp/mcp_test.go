@@ -172,10 +172,10 @@ func testMCPRights(t *testing.T, ds testutils.TestDataStore) {
 
 	out := mustCall(t, reader, "list_pads", nil)
 	data, _ := json.Marshal(out["pads"])
-	assert.JSONEq(t, `[{"id":"team-a","writable":false},{"id":"team-b","writable":false}]`, string(data))
+	assert.JSONEq(t, `[{"id":"team-a","type":"text","writable":false},{"id":"team-b","type":"text","writable":false}]`, string(data))
 	out = mustCall(t, reader, "list_pads", map[string]any{"query": "B"})
 	data, _ = json.Marshal(out["pads"])
-	assert.JSONEq(t, `[{"id":"team-b","writable":false}]`, string(data))
+	assert.JSONEq(t, `[{"id":"team-b","type":"text","writable":false}]`, string(data))
 
 	out = mustCall(t, reader, "read_pad", map[string]any{"pad": "team-a"})
 	assert.Equal(t, "alpha\n", out["text"])
@@ -329,8 +329,13 @@ func testMCPListing(t *testing.T, ds testutils.TestDataStore) {
 	}
 	assert.Equal(t, []string{"team-1", "team-2"}, ids(out))
 	require.NotEmpty(t, out["nextCursor"])
+	_, err = ds.PadManager.GetTypedPad("team-talk", "slides", nil)
+	require.NoError(t, err)
 	out = mustCall(t, cs, "list_pads", map[string]any{"limit": 2, "cursor": out["nextCursor"]})
-	assert.Equal(t, []string{"team-3"}, ids(out))
+	assert.Equal(t, []string{"team-3", "team-talk"}, ids(out))
+	assert.Equal(t, "slides", out["pads"].([]any)[1].(map[string]any)["type"])
+	out = mustCall(t, cs, "list_pads", map[string]any{"limit": 2, "cursor": out["nextCursor"]})
+	assert.Empty(t, ids(out))
 	assert.Nil(t, out["nextCursor"])
 	_, errText := call(t, cs, "read_pad", map[string]any{"pad": "team-sheet"})
 	assert.Contains(t, errText, "not a text pad")

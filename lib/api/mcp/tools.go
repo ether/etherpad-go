@@ -29,7 +29,7 @@ func no() *bool  { b := false; return &b }
 
 func (s *Server) addTools() {
 	sdk.AddTool(s.mcp, &sdk.Tool{Name: "list_pads", Title: "List pads",
-		Description: "Lists the text pads this token may read, by id, in order. query narrows them to ids that contain it; " +
+		Description: "Lists the pads this token may read, by id, in order, with their type: text pads, and slides (presentations). query narrows them to ids that contain it; " +
 			"when nextCursor is returned, pass it as cursor for the next page.",
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: no()}}, s.listPads)
 	sdk.AddTool(s.mcp, &sdk.Tool{Name: "read_pad", Title: "Read a pad",
@@ -50,6 +50,7 @@ func (s *Server) addTools() {
 		Description: "Replaces the whole text of a pad. Its formatting and who wrote what are lost for the new revision " +
 			"(the history keeps them); prefer replace_text or append_text.",
 		Annotations: &sdk.ToolAnnotations{DestructiveHint: yes(), IdempotentHint: true, OpenWorldHint: no()}}, s.setText)
+	s.addDeckTools()
 	sdk.AddTool(s.mcp, &sdk.Tool{Name: "read_chat", Title: "Read the chat",
 		Description: "Returns the last messages of a pad's chat, oldest first.",
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: no()}}, s.readChat)
@@ -68,6 +69,7 @@ type listPadsIn struct {
 
 type listedPad struct {
 	ID       string `json:"id"`
+	Type     string `json:"type"`
 	Writable bool   `json:"writable"`
 }
 
@@ -109,18 +111,32 @@ func (s *Server) listPads(_ context.Context, req *sdk.CallToolRequest, in listPa
 	prefix := literalPrefix(use.Token.PadPattern)
 	after := in.Cursor
 	for scanned := 0; scanned < maxScanned; {
-		ids, err := s.store.Store.ListPadIDs(db.PadListing{After: after, Prefix: prefix, Contains: strings.TrimSpace(in.Query),
-			DocumentType: "text", Limit: listBatch})
+		list := db.PadListing{After: after, Prefix: prefix, Contains: strings.TrimSpace(in.Query), Limit: listBatch}
+		ids, err := s.store.Store.ListPadIDs(list)
 		if err != nil {
 			return nil, out, err
+		}
+		// The first of each type after the same id: those among ids. Other
+		// types (sheets) have no tools yet.
+		types := map[string]string{}
+		for _, typ := range []string{"text", "slides"} {
+			list.DocumentType = typ
+			ofType, err := s.store.Store.ListPadIDs(list)
+			if err != nil {
+				return nil, out, err
+			}
+			for _, id := range ofType {
+				types[id] = typ
+			}
 		}
 		for _, id := range ids {
 			after = id
 			scanned++
-			if !use.Grants.Has(accounts.ScopePadRead, id) {
+			typ := types[id]
+			if typ == "" || !use.Grants.Has(accounts.ScopePadRead, id) {
 				continue
 			}
-			out.Pads = append(out.Pads, listedPad{ID: id, Writable: use.Grants.Has(accounts.ScopePadWrite, id)})
+			out.Pads = append(out.Pads, listedPad{ID: id, Type: typ, Writable: use.Grants.Has(accounts.ScopePadWrite, id)})
 			if len(out.Pads) == limit {
 				out.NextCursor = id
 				return nil, out, nil
@@ -170,6 +186,30 @@ func (s *Server) readPad(_ context.Context, req *sdk.CallToolRequest, in padIn) 
 
 // existing returns a text pad that exists; the caller holds its lock.
 func (s *Server) existing(id string) (*pad.Pad, error) {
+	p, err := s.ofAnyType(id)
+	if err != nil {
+		return nil, err
+	}
+	switch p.DocumentType {
+	case "", "text":
+		return p, nil
+	case "slides":
+		return nil, fmt.Errorf("pad %q is a presentation, not a text pad: use read_deck and the other deck tools", id)
+	}
+	return nil, fmt.Errorf("pad %q is a %s, not a text pad; these tools do not handle it yet", id, p.DocumentType)
+}
+
+// withChat returns a pad whose chat the tools may use: text pads and
+// presentations.
+func (s *Server) withChat(id string) (*pad.Pad, error) {
+	p, err := s.ofAnyType(id)
+	if err == nil && p.DocumentType == "slides" {
+		return p, nil
+	}
+	return s.existing(id)
+}
+
+func (s *Server) ofAnyType(id string) (*pad.Pad, error) {
 	exists, err := s.store.PadManager.DoesPadExist(id)
 	if err != nil {
 		return nil, err
@@ -177,14 +217,7 @@ func (s *Server) existing(id string) (*pad.Pad, error) {
 	if !*exists {
 		return nil, fmt.Errorf("pad %q does not exist", id)
 	}
-	p, err := s.store.PadManager.GetPad(id, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	if p.DocumentType != "" && p.DocumentType != "text" {
-		return nil, fmt.Errorf("pad %q is a %s, not a text pad; these tools do not handle it yet", id, p.DocumentType)
-	}
-	return p, nil
+	return s.store.PadManager.GetPad(id, nil, nil)
 }
 
 // ── changes ──
@@ -424,7 +457,7 @@ func (s *Server) readChat(_ context.Context, req *sdk.CallToolRequest, in readCh
 		return nil, out, err
 	}
 	defer unlock()
-	p, err := s.existing(id)
+	p, err := s.withChat(id)
 	if err != nil {
 		return nil, out, err
 	}
@@ -491,13 +524,13 @@ func (s *Server) sendChat(_ context.Context, req *sdk.CallToolRequest, in sendCh
 	return nil, sendChatOut{Pad: id}, nil
 }
 
-// mustExist checks that a text pad exists without loading it into a lock.
+// mustExist checks that a pad with a chat exists without loading it into a lock.
 func (s *Server) mustExist(id string) error {
 	unlock, err := s.store.PadManager.RLockPad(id)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	_, err = s.existing(id)
+	_, err = s.withChat(id)
 	return err
 }
