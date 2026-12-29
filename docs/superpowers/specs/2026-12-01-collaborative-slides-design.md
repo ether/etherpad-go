@@ -134,7 +134,7 @@ Begrüßung, dann direkt zu den Zahlen.
 
 Markdown bildet die Text-Attribute ab: `**fett**`, `*kursiv*`, `~~durchgestrichen~~`, `<u>unterstrichen</u>`, Listen `- `/`1. ` mit Einrückung. Der Dateiname einer Folie beginnt mit ihrer Position, damit Git-Diffs und Dateimanager die Reihenfolge zeigen; maßgeblich ist die Liste in `deck.yaml`.
 
-**Import** liest den Ordner (Upload als Ordner im Browser oder per `slides push`), vergleicht ihn mit dem aktuellen Stand und erzeugt **normale Ops** (Folien/Elemente hinzufügen, löschen, verschieben, Felder setzen; Texte als Changeset-Diff). Wer gerade im Browser bearbeitet, sieht die Änderungen live; der Verlauf bleibt erhalten. `slides pull` schreibt den aktuellen Stand in einen Ordner — damit ist der Ablauf `pull` → `git commit` → bearbeiten → `push`, ohne Zips.
+**Import** liest den Ordner (Upload als Ordner im Browser oder per `slides push`), vergleicht ihn mit dem aktuellen Stand und erzeugt **normale Ops** (Folien/Elemente hinzufügen, löschen, verschieben, Felder setzen; Texte als Changeset-Diff). Verglichen wird mit der Revision, aus der der Ordner geschrieben wurde (`etherpad.yaml`), nicht mit dem aktuellen Stand: sonst würde ein `push` zurückdrehen, was andere seit dem `pull` geändert haben. Wer gerade im Browser bearbeitet, sieht die Änderungen live; der Verlauf bleibt erhalten. `slides pull` schreibt den aktuellen Stand in einen Ordner — damit ist der Ablauf `pull` → `git commit` → bearbeiten → `push`, ohne Zips.
 
 ---
 

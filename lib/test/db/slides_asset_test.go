@@ -37,11 +37,11 @@ func testSlidesAssets(t *testing.T, ds testutils.TestDataStore) {
 
 	for _, c := range []struct {
 		pad, hash string
-		want      bool
-	}{{"deckA", "h1", true}, {"deckA", "h3", false}, {"deckB", "h1", false}} {
-		has, err := ds.DS.HasSlidesAsset(c.pad, c.hash)
+		want      string
+	}{{"deckA", "h1", "image/png"}, {"deckA", "h3", ""}, {"deckB", "h1", ""}} {
+		mime, err := ds.DS.SlidesAssetMime(c.pad, c.hash)
 		require.NoError(t, err)
-		assert.Equal(t, c.want, has, c.pad+" "+c.hash)
+		assert.Equal(t, c.want, mime, c.pad+" "+c.hash)
 	}
 
 	// Another pad does not have it.

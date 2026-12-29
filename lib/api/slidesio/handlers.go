@@ -12,8 +12,13 @@ import (
 // Init registers the presentation routes.
 func Init(store *lib.InitStore) {
 	store.C.Get("/d/:pad/export.pptx", ExportDeck(store))
-	store.C.Post("/d/:pad/assets", UploadAsset(store))
-	store.C.Get("/d/:pad/assets/:hash", GetAsset(store))
+	// The editor and the command line without a token; and for tokens.
+	for path, a := range map[string]access{"/d/:pad": pageAccess{store}, TokenPath + ":pad": tokenAccess{store}} {
+		store.C.Post(path+"/assets", withDeck(store, a, true, func(c fiber.Ctx, padId string) error { return uploadAsset(store, padId, c) }))
+		store.C.Get(path+"/assets/:hash", withDeck(store, a, false, func(c fiber.Ctx, padId string) error { return getAsset(store, padId, c) }))
+		store.C.Get(path+"/folder", withDeck(store, a, false, func(c fiber.Ctx, padId string) error { return getFolder(store, padId, c) }))
+		store.C.Post(path+"/folder", pushFolder(store, a))
+	}
 }
 
 // ExportDeck handles GET /d/:pad/export.pptx.

@@ -298,3 +298,69 @@ func (m *Manager) OpsSince(padId string, sinceRev int) (out []slides.Op, err err
 	})
 	return out, err
 }
+
+// Copy returns a copy of the document that can be tried out: ops submitted
+// to it are not stored.
+func (m *Manager) Copy(padId string) (doc *slides.Document, err error) {
+	err = m.withDoc(padId, func(e *entry) error {
+		doc = slides.NewDocumentAt(e.doc.Deck().Clone(), e.doc.Log())
+		return nil
+	})
+	return doc, err
+}
+
+// ErrNoRevision: the deck never had the revision asked for.
+var ErrNoRevision = errors.New("deck has no such revision")
+
+// At returns the deck as it was at a revision, and when that was saved. The
+// two together name a state: a deck that was deleted and made anew has the
+// same revisions, but saved at other times.
+func (m *Manager) At(padId string, rev int) (deck *slides.Deck, savedMillis int64, err error) {
+	var log []slides.Op
+	err = m.withDoc(padId, func(e *entry) error {
+		if rev < 0 || rev > e.doc.Head() {
+			return ErrNoRevision
+		}
+		if rev == e.doc.Head() {
+			deck = e.doc.Deck().Clone()
+		}
+		log = e.doc.Log()[:rev:rev] // stored ops never change
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	if savedMillis, err = m.savedAt(padId, rev); err != nil || deck != nil {
+		return deck, savedMillis, err
+	}
+	// Replaying takes a while, and nobody waits for it.
+	base, err := m.store.GetDocOps(padId, 0, 0)
+	if err != nil {
+		return nil, 0, storeErr(err)
+	}
+	if len(*base) != 1 {
+		return nil, 0, ErrNoRevision
+	}
+	deck = &slides.Deck{}
+	if err := json.Unmarshal([]byte((*base)[0].Op), deck); err != nil {
+		return nil, 0, fmt.Errorf("deck %s: base: %w", padId, err)
+	}
+	for _, op := range log {
+		// As logged: rebased, for exactly this state.
+		if err := deck.Apply(op); err != nil {
+			return nil, 0, fmt.Errorf("deck %s: replaying: %w", padId, err)
+		}
+	}
+	return deck, savedMillis, nil
+}
+
+func (m *Manager) savedAt(padId string, rev int) (int64, error) {
+	ops, err := m.store.GetDocOps(padId, rev, rev)
+	if err != nil {
+		return 0, storeErr(err)
+	}
+	if len(*ops) != 1 {
+		return 0, ErrNoRevision
+	}
+	return (*ops)[0].Timestamp, nil
+}
