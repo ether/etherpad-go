@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ether/etherpad-go/lib/accounts"
@@ -56,6 +57,30 @@ func (s *Server) addDeckTools() {
 		Annotations: change}, s.setElement)
 }
 
+// A revision goes to clients with the time it was saved: a presentation that
+// was deleted and made anew has the same numbers, but is not what they read.
+
+func (s *Server) revision(id string, rev int) (string, error) {
+	_, saved, err := s.store.Handler.SlidesManager().At(id, rev)
+	return strconv.Itoa(rev) + "-" + strconv.FormatInt(saved, 36), err
+}
+
+// atRevision is the presentation as the client read it, and its number.
+func (s *Server) atRevision(id, revision string) (*slides.Deck, int, error) {
+	number, _, _ := strings.Cut(revision, "-")
+	rev, err := strconv.Atoi(number)
+	if err == nil {
+		deck, saved, err := s.store.Handler.SlidesManager().At(id, rev)
+		if err == nil && number+"-"+strconv.FormatInt(saved, 36) == revision {
+			return deck, rev, nil
+		}
+		if err != nil && !errors.Is(err, slidesdoc.ErrNoRevision) {
+			return nil, 0, err
+		}
+	}
+	return nil, 0, fmt.Errorf("the presentation has no revision %q: read it again", revision)
+}
+
 // ── reading ──
 
 type readDeckIn struct {
@@ -70,7 +95,7 @@ type deckSlide struct {
 
 type readDeckOut struct {
 	Pad      string `json:"pad"`
-	Revision int    `json:"revision"`
+	Revision string `json:"revision"`
 	// Deck is deck.yaml: title, size, theme and the order of the slides.
 	Deck   string      `json:"deck"`
 	Slides []deckSlide `json:"slides"`
@@ -102,7 +127,10 @@ func (s *Server) readDeck(_ context.Context, req *sdk.CallToolRequest, in readDe
 	if err != nil {
 		return nil, out, err
 	}
-	out.Pad, out.Revision, out.Deck = id, doc.Head(), files[slidesfmt.DeckFile]
+	if out.Revision, err = s.revision(id, doc.Head()); err != nil {
+		return nil, out, err
+	}
+	out.Pad, out.Deck = id, files[slidesfmt.DeckFile]
 	deck, err := slidesfmt.FromDeck(doc.Deck())
 	if err != nil {
 		return nil, out, err
@@ -142,7 +170,7 @@ func (s *Server) isDeck(id string) error {
 
 type deckOut struct {
 	Pad      string `json:"pad"`
-	Revision int    `json:"revision"`
+	Revision string `json:"revision"`
 	// Slide is the slide as it is now, with everyone's changes.
 	Slide *deckSlide `json:"slide,omitempty"`
 	// Notes tell what others changed at the same places.
@@ -155,7 +183,7 @@ type deckOut struct {
 // inDeck names a presentation and what the client knows of it.
 type inDeck struct {
 	Pad      string `json:"pad" jsonschema:"the presentation's id"`
-	Revision int    `json:"revision" jsonschema:"the revision you know, from read_deck or your last change"`
+	Revision string `json:"revision" jsonschema:"the revision you know, from read_deck or your last change"`
 }
 
 // changeDeck has fn change the presentation as it was at the revision the
@@ -188,10 +216,7 @@ func (s *Server) changeDeck(req *sdk.CallToolRequest, in inDeck, fn func(d *slid
 	if err != nil {
 		return out, err
 	}
-	base, _, err := manager.At(id, in.Revision)
-	if errors.Is(err, slidesdoc.ErrNoRevision) {
-		return out, fmt.Errorf("there is no revision %d, the latest is %d: read the presentation again", in.Revision, doc.Head())
-	}
+	base, rev, err := s.atRevision(id, in.Revision)
 	if err != nil {
 		return out, err
 	}
@@ -204,7 +229,7 @@ func (s *Server) changeDeck(req *sdk.CallToolRequest, in inDeck, fn func(d *slid
 		return out, err
 	}
 	before := doc.Head()
-	ops, notes, err := slidesfmt.Merge(doc, base, in.Revision, want, author, rand.Text())
+	ops, notes, err := slidesfmt.Merge(doc, base, rev, want, author, rand.Text())
 	if err != nil {
 		return out, err
 	}
@@ -216,9 +241,12 @@ func (s *Server) changeDeck(req *sdk.CallToolRequest, in inDeck, fn func(d *slid
 	if err != nil {
 		return out, err
 	}
-	out.Pad, out.Revision, out.Notes = id, head, notes
+	if out.Revision, err = s.revision(id, head); err != nil {
+		return out, err
+	}
+	out.Pad, out.Notes = id, notes
 	others := map[string]bool{}
-	for _, op := range doc.Log()[in.Revision:before] {
+	for _, op := range doc.Log()[rev:before] {
 		switch {
 		case op.Noop:
 		case op.Slide == "":
@@ -580,7 +608,11 @@ func (s *Server) createDeck(_ context.Context, req *sdk.CallToolRequest, in crea
 	if err != nil {
 		return nil, out, err
 	}
-	out = readDeckOut{Pad: id, Revision: doc.Head(), Deck: files[slidesfmt.DeckFile], Slides: []deckSlide{}}
+	revision, err := s.revision(id, doc.Head())
+	if err != nil {
+		return nil, out, err
+	}
+	out = readDeckOut{Pad: id, Revision: revision, Deck: files[slidesfmt.DeckFile], Slides: []deckSlide{}}
 	for _, sl := range deck.Slides {
 		out.Slides = append(out.Slides, deckSlide{sl.ID, sl.Markdown()})
 	}

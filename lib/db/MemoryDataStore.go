@@ -139,7 +139,11 @@ func (m *MemoryDataStore) RemovePad(padID string) error {
 	delete(m.padStore, padID)
 	delete(m.padRevisions, padID)
 	delete(m.maxRev, padID)
+	// As the SQL stores' foreign keys do.
 	delete(m.slidesAssets, padID)
+	delete(m.docSnapshots, padID)
+	delete(m.docOps, padID)
+	delete(m.docEpoch, padID)
 	return nil
 }
 

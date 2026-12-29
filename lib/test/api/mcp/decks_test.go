@@ -1,8 +1,10 @@
 package mcp_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ether/etherpad-go/lib/accounts"
 	"github.com/ether/etherpad-go/lib/changeset"
@@ -89,7 +91,7 @@ func testMCPDecks(t *testing.T, ds testutils.TestDataStore) {
 	assert.Equal(t, []any{"s1"}, out["changedMeanwhile"])
 	doc, err := manager.Copy("talk")
 	require.NoError(t, err)
-	assert.Equal(t, float64(doc.Head()), out["revision"])
+	assert.True(t, strings.HasPrefix(out["revision"].(string), strconv.Itoa(doc.Head())+"-"))
 
 	// A deleted slide that a person changed meanwhile stays.
 	rev = out["revision"]
@@ -126,11 +128,11 @@ func testMCPDecks(t *testing.T, ds testutils.TestDataStore) {
 		_, errText = call(t, cs, tool, args)
 		assert.NotEmpty(t, errText, tool)
 	}
-	_, errText = call(t, cs, "update_slide", m{"pad": "talk", "revision": 9999, "slide": "s3", "title": "x"})
-	assert.Contains(t, errText, "there is no revision 9999")
+	_, errText = call(t, cs, "update_slide", m{"pad": "talk", "revision": "9999-x", "slide": "s3", "title": "x"})
+	assert.Contains(t, errText, "no revision")
 	doc, err = manager.Copy("talk")
 	require.NoError(t, err)
-	assert.Equal(t, head, float64(doc.Head()), "a refused change changes nothing")
+	assert.True(t, strings.HasPrefix(head.(string), strconv.Itoa(doc.Head())+"-"), "a refused change changes nothing")
 
 	// The words have the token's author.
 	a, err := e.acc.Holder(svc)
@@ -152,6 +154,15 @@ func testMCPDecks(t *testing.T, ds testutils.TestDataStore) {
 	assert.Contains(t, errText, "use read_deck")
 	mustCall(t, cs, "send_chat", m{"pad": "talk", "text": "done"})
 	assert.Len(t, mustCall(t, cs, "read_chat", m{"pad": "talk"})["messages"], 1)
+
+	// A deck made anew under the id is not the one that was read.
+	old := mustCall(t, cs, "read_deck", m{"pad": "short"})["revision"]
+	require.NoError(t, ds.PadMessageHandler.DeletePad("short"))
+	time.Sleep(3 * time.Millisecond)
+	fresh := mustCall(t, cs, "create_deck", m{"pad": "short", "title": "Another"})["revision"]
+	assert.Equal(t, strings.SplitN(old.(string), "-", 2)[0], strings.SplitN(fresh.(string), "-", 2)[0])
+	_, errText = call(t, cs, "update_slide", m{"pad": "short", "revision": old, "slide": "s1", "title": "x"})
+	assert.Contains(t, errText, "read it again")
 
 	// The token's scopes count.
 	reader := e.connect(e.token(svc, []string{accounts.ScopePadRead}, "talk"))

@@ -87,7 +87,8 @@ of the pad stay, and people editing the pad at the same time keep their changes:
 pad's lock and reaches every open pad, on every instance, like a change typed in the pad.
 `set_text` replaces everything for the new revision. The history keeps every earlier revision.
 
-The tools that change a presentation take the revision the client read. The change is made against
+The tools that change a presentation take the revision the client read (`read_deck` and every change
+return it; it is a name, not a number to count with). The change is made against
 that revision and merged with what others did since, like a `slides push`: what a person typed
 meanwhile stays, and a slide someone changed is not deleted. The answer has the slide as it is now,
 the new revision, and the other slides that changed meanwhile (`changedMeanwhile`). Everyone who has

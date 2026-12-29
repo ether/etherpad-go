@@ -116,15 +116,16 @@ func (s *Server) listPads(_ context.Context, req *sdk.CallToolRequest, in listPa
 		if err != nil {
 			return nil, out, err
 		}
-		// The first of each other type after the same id: those among ids.
+		// The first of each type after the same id: those among ids. Other
+		// types (sheets) have no tools yet.
 		types := map[string]string{}
-		for _, typ := range []string{"sheet", "slides"} {
+		for _, typ := range []string{"text", "slides"} {
 			list.DocumentType = typ
-			others, err := s.store.Store.ListPadIDs(list)
+			ofType, err := s.store.Store.ListPadIDs(list)
 			if err != nil {
 				return nil, out, err
 			}
-			for _, id := range others {
+			for _, id := range ofType {
 				types[id] = typ
 			}
 		}
@@ -132,11 +133,7 @@ func (s *Server) listPads(_ context.Context, req *sdk.CallToolRequest, in listPa
 			after = id
 			scanned++
 			typ := types[id]
-			if typ == "" {
-				typ = "text"
-			}
-			// No tool reads sheets yet.
-			if typ == "sheet" || !use.Grants.Has(accounts.ScopePadRead, id) {
+			if typ == "" || !use.Grants.Has(accounts.ScopePadRead, id) {
 				continue
 			}
 			out.Pads = append(out.Pads, listedPad{ID: id, Type: typ, Writable: use.Grants.Has(accounts.ScopePadWrite, id)})
