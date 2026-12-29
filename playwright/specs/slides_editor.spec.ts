@@ -118,8 +118,12 @@ test.describe('Presentation editor', () => {
       await page.mouse.up();
     };
     const mid = async (sel: string) => {
-      const b = (await page.locator(sel).boundingBox())!;
-      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      // In one step: boundingBox() may look at an element that a redraw
+      // has just replaced.
+      return page.locator(sel).first().waitFor().then(() => page.evaluate((s) => {
+        const b = document.querySelector(s)!.getBoundingClientRect();
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      }, sel));
     };
     await drag(await mid('.sl-canvas .sl-el-shape'), 60, 30);
     const moved = await style(page);

@@ -77,6 +77,8 @@ func New(store *lib.InitStore, keys *tokens.Manager) *Server {
 const instructions = `Etherpad pads are collaborative text documents; people may be editing the same pad while you do.
 Use list_pads to find pads, read_pad before you change one, and prefer append_text and replace_text over set_text: they keep
 the formatting and authorship of the rest of the pad. Every change is a new revision; nothing is lost from the history.
+Pads of type "slides" are presentations: read them with read_deck and change them with the deck tools (add_slide, update_slide,
+set_element, …), giving the revision you read, so that what people changed meanwhile is kept.
 What you may read or change is the token's: a pad you get "forbidden" for is not yours to use.`
 
 // Register serves the MCP server at Path on app.

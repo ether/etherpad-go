@@ -89,7 +89,7 @@ func testMCPOAuth(t *testing.T, ds testutils.TestDataStore) {
 	cs := e.connect(fake.token)
 	out := mustCall(t, cs, "list_pads", nil)
 	data, _ := json.Marshal(out["pads"])
-	assert.JSONEq(t, `[{"id":"team-a","writable":false}]`, string(data))
+	assert.JSONEq(t, `[{"id":"team-a","type":"text","writable":false}]`, string(data))
 	mustCall(t, cs, "read_pad", map[string]any{"pad": "team-a"})
 	_, errText := call(t, cs, "read_pad", map[string]any{"pad": "private"})
 	assert.Contains(t, errText, "forbidden")

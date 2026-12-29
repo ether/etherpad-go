@@ -154,6 +154,14 @@ func quoted(s string) string {
 	return out.String()
 }
 
+// Markdown writes the slide as its file, with the images by their hashes.
+func (s *Slide) Markdown() string { return s.write(func(hash string) string { return hash }) }
+
+// ParseText reads the Markdown of a text; that of a title may be a heading.
+func ParseText(markdown string, title bool) Text {
+	return parseText(strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n"), title)
+}
+
 func (s *Slide) write(asset func(string) string) string {
 	var b strings.Builder
 	b.WriteString("---\nid: " + quoted(s.ID) + "\n")
