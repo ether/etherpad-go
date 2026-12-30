@@ -443,6 +443,7 @@
 	"slides.history": "Verlauf",
 	"slides.history.title": "Versionsverlauf",
 	"slides.history.restore": "Diese Version wiederherstellen",
+	"slides.history.sure": "Für alle wiederherstellen?",
 	"slides.history.close": "Schließen",
 	"slides.history.loading": "Lädt…",
 	"slides.history.failed": "Diese Version konnte nicht geladen werden: {{error}}",

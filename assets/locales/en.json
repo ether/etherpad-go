@@ -471,6 +471,7 @@
   "slides.history": "History",
   "slides.history.title": "Version history",
   "slides.history.restore": "Restore this version",
+  "slides.history.sure": "Restore it for everyone?",
   "slides.history.close": "Close",
   "slides.history.loading": "Loading…",
   "slides.history.failed": "This version could not be loaded: {{error}}",

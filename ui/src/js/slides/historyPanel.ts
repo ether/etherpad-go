@@ -14,7 +14,11 @@ async function fetchDeck(rev: number): Promise<Deck> {
   return Deck.fromData(((await res.json()) as { deck: DeckData }).deck);
 }
 
-export function openHistory(parent: HTMLElement, readOnly: boolean, onRestored: (version: string) => void): void {
+export interface History {
+  changed(): void; // the presentation has a new version
+}
+
+export function openHistory(parent: HTMLElement, readOnly: boolean, onRestored: (version: string) => void, onClose: () => void): History {
   const node = (tag: string, cls: string, text = ''): HTMLElement => {
     const e = document.createElement(tag);
     e.className = cls;
@@ -34,7 +38,17 @@ export function openHistory(parent: HTMLElement, readOnly: boolean, onRestored: 
   panel.setAttribute('aria-label', t('slides.history.title', 'Version history'));
   panel.tabIndex = -1;
   const head = node('div', 'sl-history-head');
-  const restore = button('sl-btn sl-history-restore', t('slides.history.restore', 'Restore this version'), () => void doRestore());
+  const restore = button('sl-btn sl-history-restore', t('slides.history.restore', 'Restore this version'), () => {
+    if (sure) void doRestore();
+    else ask(true);
+  });
+  // It changes the presentation for everyone, so one click is not enough.
+  let sure = false;
+  const ask = (now: boolean): void => {
+    sure = now;
+    restore.textContent = now ? t('slides.history.sure', 'Restore it for everyone?') : t('slides.history.restore', 'Restore this version');
+  };
+  restore.addEventListener('blur', () => ask(false));
   restore.hidden = true;
   head.append(
     node('strong', 'sl-history-title', t('slides.history.title', 'Version history')),
@@ -46,13 +60,19 @@ export function openHistory(parent: HTMLElement, readOnly: boolean, onRestored: 
   const list = node('div', 'sl-history-list');
   main.append(preview, list);
   panel.append(head, main);
+  // Neither the keys nor Tab may reach the editor below.
+  const below = ([...parent.children] as HTMLElement[]).filter((e) => !e.inert);
+  for (const e of below) e.inert = true;
   parent.appendChild(panel);
 
   const before = document.activeElement as HTMLElement | null;
   const off = new AbortController();
   function close(): void {
     off.abort();
+    clearTimeout(timer);
     panel.remove();
+    for (const e of below) e.inert = false;
+    onClose();
     before?.focus?.();
   }
   // The editor below must not get the keys.
@@ -62,7 +82,7 @@ export function openHistory(parent: HTMLElement, readOnly: boolean, onRestored: 
   }, { capture: true, signal: off.signal });
   panel.focus();
 
-  let chosen: { rev: number; label: string } | null = null;
+  let chosen: { rev: number; label: string; current: boolean } | null = null;
   let loads = 0;
   let deck: Deck | null = null;
   const draw = (): void => {
@@ -82,11 +102,15 @@ export function openHistory(parent: HTMLElement, readOnly: boolean, onRestored: 
   };
   window.addEventListener('resize', draw, { signal: off.signal });
 
+  const mark = (): void => {
+    for (const b of list.children) b.setAttribute('aria-current', String((b as HTMLElement).dataset.rev === String(chosen?.rev)));
+  };
   const show = (v: Version, label: string, current: boolean): void => {
     const load = ++loads;
-    chosen = { rev: v.rev, label };
+    chosen = { rev: v.rev, label, current };
+    ask(false);
     restore.hidden = true;
-    for (const b of list.children) b.setAttribute('aria-current', String((b as HTMLElement).dataset.rev === String(v.rev)));
+    mark();
     preview.replaceChildren(node('p', 'sl-history-note', t('slides.history.loading', 'Loading…')));
     fetchDeck(v.rev).then((d) => {
       if (load !== loads) return;
@@ -116,10 +140,11 @@ export function openHistory(parent: HTMLElement, readOnly: boolean, onRestored: 
     }
   }
 
+  const labelOf = (v: Version): string => (v.rev === 0 ? t('slides.history.original', 'Original version') : when(v.end));
   const fill = (h: HistoryResponse): void => {
     const versions: Version[] = [...groupRevisions(h.revisions), { rev: 0, from: 0, start: 0, end: 0, authors: [] }];
     list.replaceChildren(...versions.map((v, i) => {
-      const label = v.rev === 0 ? t('slides.history.original', 'Original version') : when(v.end);
+      const label = labelOf(v);
       const b = button('sl-history-version', '', () => show(v, label, i === 0));
       b.dataset.rev = String(v.rev);
       b.appendChild(node('span', 'sl-history-when', label));
@@ -128,12 +153,23 @@ export function openHistory(parent: HTMLElement, readOnly: boolean, onRestored: 
       if (v.authors.length > 0) b.appendChild(who);
       return b;
     }));
-    (list.firstElementChild as HTMLElement).click();
+    // Who looks at the current version goes on doing so; an older one stays.
+    if (chosen && !chosen.current) mark();
+    else show(versions[0], labelOf(versions[0]), true);
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let asked = 0;
+  const load = (): void => {
+    timer = undefined;
+    const mine = ++asked;
+    fetchHistory().then((h) => {
+      if (!off.signal.aborted && mine === asked) fill(h);
+    }, (err: Error) => {
+      if (mine === asked) list.replaceChildren(node('p', 'sl-history-note', t('slides.history.unavailable', 'The history could not be loaded: {{error}}', { error: err.message })));
+    });
   };
   list.appendChild(node('p', 'sl-history-note', t('slides.history.loading', 'Loading…')));
-  fetchHistory().then((h) => {
-    if (!off.signal.aborted) fill(h);
-  }, (err: Error) => {
-    list.replaceChildren(node('p', 'sl-history-note', t('slides.history.unavailable', 'The history could not be loaded: {{error}}', { error: err.message })));
-  });
+  load();
+  // Someone typing makes many versions; once in a while is enough.
+  return { changed: () => { timer ??= setTimeout(load, 1000); } };
 }
