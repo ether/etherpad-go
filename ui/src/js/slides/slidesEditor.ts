@@ -27,15 +27,21 @@ import { SlidesCollabClient } from './slidesCollabClient';
 import { placeElement, renderSlide } from './render';
 import {
   FORMATS,
+  Shown,
   boxText,
-  editChangeset,
+  diffSplice,
   formatChangeset,
   formatsOfRange,
+  listChangeset,
+  listOf,
   moveCaret,
+  plainText,
+  replaceChangeset,
   withoutForeignAuthors,
   type Format,
+  type ListKind,
 } from './text';
-import { SlideTextEditor } from './slideTextEditor';
+import { SlideTextEditor, nextList } from './slideTextEditor';
 import { SLIDES_CSS } from './slidesTheme';
 import { ImageError, fitted, imageFiles, uploadImage } from './images';
 import { startShow, type Show } from './present';
@@ -216,6 +222,15 @@ export function startSlidesEditor(root: HTMLElement): void {
     b.addEventListener('mousedown', (ev) => ev.preventDefault());
     return b;
   });
+  // Lists: of the lines the selection touches while editing, else of all.
+  const listButtons = ([['bullet', '•', 'Bulleted list'], ['number', '1.', 'Numbered list'], ['out', '⇤', 'Less indent'], ['in', '⇥', 'More indent']] as const).map(
+    ([to, label, name]) => {
+      const b = button(label, `sl-btn sl-list-${to}`, () => changeList(to), name);
+      b.addEventListener('pointerdown', (ev) => ev.preventDefault());
+      b.addEventListener('mousedown', (ev) => ev.preventDefault());
+      return { to, b };
+    },
+  );
   const undoBtn = button('↶', 'sl-btn', () => undo(), 'Undo');
   const redoBtn = button('↷', 'sl-btn', () => redo(), 'Redo');
   const historyGroup = el('div', 'sl-group');
@@ -249,7 +264,7 @@ export function startSlidesEditor(root: HTMLElement): void {
   const arrangeGroup = el('div', 'sl-group');
   arrangeGroup.append(frontBtn, backBtn, deleteBtn);
   const styleGroup = el('div', 'sl-group');
-  styleGroup.append(altInput, fillInput.wrap, strokeInput.wrap, textColorInput.wrap, ...formatButtons, sizeSelect, alignSelect, bgInput.wrap);
+  styleGroup.append(altInput, fillInput.wrap, strokeInput.wrap, textColorInput.wrap, ...formatButtons, ...listButtons.map((l) => l.b), sizeSelect, alignSelect, bgInput.wrap);
   tools.append(historyGroup, insertGroup, arrangeGroup, styleGroup);
 
   // --- sending -------------------------------------------------------------------
@@ -488,6 +503,34 @@ export function startSlidesEditor(root: HTMLElement): void {
     }
   }
 
+  // listsNow are the lists of the lines a list button would change.
+  function listsNow(): string[] {
+    if (editor) return editor.lists();
+    const d = deck();
+    return d ? selectedElements().filter((e) => e.text).flatMap((e) => new Shown(e.text, d.pool).lines.map((l) => l.list)) : [];
+  }
+
+  function changeList(button: ListKind | 'in' | 'out'): void {
+    const d = deck();
+    const s = slide();
+    if (!d || !s || readOnly) return;
+    const lists = listsNow();
+    // Pressed again, a list button ends the list.
+    const to = (button === 'bullet' || button === 'number') && lists.every((l) => listOf(l)?.kind === button) ? '' : button;
+    if (editor) {
+      editor.setList(to);
+      updateTools();
+      return;
+    }
+    collab?.ownStep();
+    for (const e of selectedElements()) {
+      if (!e.text) continue;
+      const cs = listChangeset(e.text, 0, e.text.text.length, (l) => nextList(l, to), me, d.pool);
+      if (cs && !tooLong(cs)) local({ type: 'text', slide: s.id, element: e.id, changeset: cs });
+    }
+    updateTools();
+  }
+
   // showUndone goes to the slide an undone or redone step changed.
   function showUndone(ops: Op[]): void {
     const at = ops.find((op) => op.slide && deck()?.slideById(op.slide))?.slide;
@@ -554,6 +597,7 @@ export function startSlidesEditor(root: HTMLElement): void {
         }
         local({ type: 'text', slide: slideId, element: id, changeset });
       },
+      ownStep: () => collab?.ownStep(),
       undo,
       redo,
       done: () => select([id], true),
@@ -575,7 +619,9 @@ export function startSlidesEditor(root: HTMLElement): void {
 
   // --- notes ---------------------------------------------------------------------
 
+  // The notes are a plain field: the markers of lists are not shown there.
   let notesText = '';
+  const notesShown = (): string => new Shown(deck()?.textOf(currentSlide, undefined), deck()!.pool).text;
   notes.addEventListener('input', () => {
     if (!currentSlide) return;
     commitTextArea();
@@ -584,17 +630,22 @@ export function startSlidesEditor(root: HTMLElement): void {
     const d = deck();
     const target = d?.textOf(currentSlide, undefined);
     if (!d || !target) return;
-    const cs = editChangeset(target, notes.value, me, d.pool);
+    const change = diffSplice(notesShown(), notes.value);
+    const map = new Shown(target, d.pool);
+    const cs = change && replaceChangeset(
+      target, map.toText(change.start), change.del > 0 ? map.toText(change.start + change.del) : map.toText(change.start), change.ins, me, d.pool,
+    );
     if (cs && tooLong(cs)) {
       flash('This text is too long.');
       notes.value = notesText;
       return;
     }
     if (cs) local({ type: 'text', slide: currentSlide, changeset: cs });
-    notesText = boxText(deck()?.textOf(currentSlide, undefined));
+    notesText = notesShown();
   }
   function syncNotes(): void {
-    const now = boxText(deck()?.textOf(currentSlide, undefined));
+    if (!deck()) return;
+    const now = notesShown();
     if (now === notes.value) {
       notesText = now;
       return;
@@ -956,7 +1007,7 @@ export function startSlidesEditor(root: HTMLElement): void {
     if (inField(ev) || selected.length === 0) return;
     ev.preventDefault();
     copySelected();
-    copiedText = clipboard.map((e) => boxText(e.text)).filter(Boolean).join('\n') || 'Etherpad slide elements';
+    copiedText = clipboard.map((e) => plainText(e.text, deck()!.pool)).filter(Boolean).join('\n') || 'Etherpad slide elements';
     ev.clipboardData?.setData('text/plain', copiedText);
     if (ev.type === 'cut') deleteSelected();
   };
@@ -1137,6 +1188,13 @@ export function startSlidesEditor(root: HTMLElement): void {
         : withText.length > 0 && withText.every((e) => formatsOfRange(e.text!, 0, e.text!.text.length - 1, d!.pool).has(FORMATS[i]));
       b.setAttribute('aria-pressed', String(on));
     });
+    const lists = listsNow();
+    for (const { to, b } of listButtons) {
+      b.disabled = readOnly || lists.length === 0 || (to === 'out' && lists.every((l) => l === ''));
+      if (to === 'bullet' || to === 'number') {
+        b.setAttribute('aria-pressed', String(lists.length > 0 && lists.every((l) => listOf(l)?.kind === to)));
+      }
+    }
     fillInput.input.disabled = !els.some((e) => e.type === 'shape') || readOnly;
     strokeInput.input.disabled = !els.some((e) => e.type === 'shape' || e.type === 'line') || readOnly;
     textColorInput.input.disabled = !texty || readOnly;

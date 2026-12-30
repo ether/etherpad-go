@@ -5,7 +5,7 @@
 import type { Deck, Slide } from './model';
 import { renderSlide } from './render';
 import { SLIDES_CSS } from './slidesTheme';
-import { boxText } from './text';
+import { plainText } from './text';
 
 export interface ShowOptions {
   deck(): Deck;
@@ -175,7 +175,7 @@ export function startShow(opts: ShowOptions): Show {
     const q = (cls: string): HTMLElement => speaker!.document.querySelector<HTMLElement>(`.${cls}`)!;
     draw(q('sl-speaker-now'), now, 'End of the presentation');
     draw(q('sl-speaker-next'), now && slides[index + 1], now ? 'Last slide' : '');
-    q('sl-speaker-notes').textContent = now ? boxText(now.notes) || 'No notes for this slide.' : '';
+    q('sl-speaker-notes').textContent = now ? plainText(now.notes, opts.deck().pool) || 'No notes for this slide.' : '';
     q('sl-speaker-count').textContent = count.textContent;
   };
 

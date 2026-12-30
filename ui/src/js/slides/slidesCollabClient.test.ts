@@ -4,7 +4,10 @@ import { transform } from './rebase';
 import { SlidesCollabClient, convertOp } from './slidesCollabClient';
 import { invertOp } from './undo';
 import { convertChangeset } from '../codePoints';
-import { boxText, editChangeset, formatChangeset, formatsForInsert, formatsOfRange, moveCaret, replaceChangeset, runs, withoutForeignAuthors } from './text';
+import {
+  Shown, boxText, breakChangeset, editChangeset, formatChangeset, formatsForInsert, formatsOfRange, labels, listChangeset, moveCaret, plainText,
+  replaceChangeset, runs, withoutForeignAuthors,
+} from './text';
 
 // A server like lib/slides: it rebases an op past everything stored since
 // its base (transform, with the same tie-break the Go server uses), numbers
@@ -467,5 +470,62 @@ describe('text helpers', () => {
     const clean = withoutForeignAuthors(deck.slides[0].notes, d.pool, 'a.me');
     expect(clean.attribs).not.toMatch(/\*/);
     expect(clean.text).toBe('xy\n');
+  });
+
+  // --- lists ---
+
+  const listText = (d: Deck, lines: Array<[string, string]>): { text: string; attribs: string } => {
+    let t = { text: '\n', attribs: '|1+1' };
+    const deck = new Deck();
+    deck.pool = d.pool;
+    deck.slides = [{ id: 's', notes: t, elements: [] }];
+    const run = (cs: string | null): void => {
+      if (cs) deck.apply({ type: 'text', slide: 's', changeset: cs });
+      t = deck.slides[0].notes;
+    };
+    run(editChangeset(t, lines.map((l) => l[1]).join('\n'), 'a.me', d.pool));
+    lines.forEach(([list], i) => {
+      const at = new Shown(t, d.pool).lines[i].start;
+      run(listChangeset(t, at, at, () => list, 'a.me', d.pool));
+    });
+    return t;
+  };
+
+  it('maps places on screen past the markers of lists', () => {
+    const d = new Deck();
+    const t = listText(d, [['', 'ab'], ['bullet1', 'c'], ['bullet2', ''], ['', '*']]);
+    expect(t.text).toBe('ab\n*c\n*\n*\n');
+    const s = new Shown(t, d.pool);
+    expect(s.text).toBe('ab\nc\n\n*');
+    expect(s.lines.map((l) => l.list)).toEqual(['', 'bullet1', 'bullet2', '']);
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map((i) => s.toText(i))).toEqual([0, 1, 2, 4, 5, 7, 8, 9]);
+    for (let i = 0; i <= s.text.length; i++) expect(s.toScreen(s.toText(i))).toBe(i);
+  });
+
+  it('numbers lists by level', () => {
+    expect(labels(['number1', 'number1', 'number2', 'number2', 'bullet3', 'number1', 'number2', '', 'number1', 'indent1', 'bullet1']))
+      .toEqual(['1.', '2.', '1.', '2.', '•', '3.', '1.', '', '1.', '', '•']);
+  });
+
+  it('changes lists and breaks lines in them', () => {
+    const d = new Deck();
+    const t = listText(d, [['bullet2', 'one'], ['number1', 'two']]);
+    const deck = new Deck();
+    deck.pool = d.pool;
+    deck.slides = [{ id: 's', notes: t, elements: [] }];
+    const now = () => deck.slides[0].notes;
+    const run = (cs: string | null): void => void (cs && deck.apply({ type: 'text', slide: 's', changeset: cs }));
+    const md = (): string => plainText(now(), d.pool);
+    expect(md()).toBe('  • one\n1. two');
+    run(breakChangeset(now(), 2, 3, 'a.me', d.pool)); // over the n
+    expect(md()).toBe('  • o\n  • e\n1. two');
+    run(breakChangeset(now(), 1, 4, 'a.me', d.pool)); // over a break
+    expect(md()).toBe('  • \n  • e\n1. two');
+    run(formatChangeset(now(), 0, now().text.length - 1, 'bold', true, d.pool));
+    expect(md()).toBe('  • \n  • e\n1. two');
+    expect([...formatsOfRange(now(), 0, now().text.length - 1, d.pool)]).toEqual(['bold']);
+    run(listChangeset(now(), 0, now().text.length, () => '', 'a.me', d.pool));
+    expect(now().text).toBe('\ne\ntwo\n');
+    expect(listChangeset(now(), 0, 5, (l) => l, 'a.me', d.pool)).toBeNull();
   });
 });
