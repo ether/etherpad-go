@@ -342,9 +342,22 @@ func (p *PadMessageHandler) HandleSlidesClientReady(ready ws.ClientReady, client
 				client.SafeSend(encoded)
 			}
 		}
-		p.sendCollab(*client, map[string]any{"type": "SLIDES_CAUGHT_UP", "head": clientRev + len(ops)})
+		// The name may have changed in another window meanwhile.
+		name, color := p.nameAndColor(session.Author)
+		p.sendCollab(*client, map[string]any{"type": "SLIDES_CAUGHT_UP", "head": clientRev + len(ops),
+			"userName": name, "userColor": color})
 	}
 	p.announceSheetPresence(client, session)
+}
+
+func (p *PadMessageHandler) nameAndColor(authorId string) (name, color string) {
+	if a, err := p.authorManager.GetAuthor(authorId); err == nil && a != nil {
+		if a.Name != nil {
+			name = *a.Name
+		}
+		color = a.ColorId
+	}
+	return name, color
 }
 
 func (p *PadMessageHandler) sendSlidesVars(client *Client, session *ws.Session) {
@@ -361,13 +374,7 @@ func (p *PadMessageHandler) sendSlidesVars(client *Client, session *ws.Session) 
 	if err != nil {
 		return
 	}
-	var name, color string
-	if a, err := p.authorManager.GetAuthor(session.Author); err == nil && a != nil {
-		if a.Name != nil {
-			name = *a.Name
-		}
-		color = a.ColorId
-	}
+	name, color := p.nameAndColor(session.Author)
 	chatHead := -1
 	if opened, err := p.padManager.GetPad(session.PadId, nil, nil); err == nil {
 		chatHead = opened.ChatHead

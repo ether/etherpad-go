@@ -188,8 +188,7 @@ export function startSlidesEditor(root: HTMLElement): void {
     nameBtn.textContent = `${name || t('slides.name', 'Your name')} ▾`;
   };
   showName('');
-  const sendName = (): void => {
-    const name = nameInput.value.trim();
+  const sendName = (name = nameInput.value.trim()): void => {
     if (name === (sentName ?? myName)) return;
     sentName = name;
     // The server takes a name only together with a colour, and answers with
@@ -199,16 +198,24 @@ export function startSlidesEditor(root: HTMLElement): void {
       data: { type: 'USERINFO_UPDATE', userInfo: { userId: me, name, colorId: /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(myColor) ? myColor : '#7c4dff' } },
     });
   };
-  nameInput.addEventListener('change', sendName);
+  nameInput.addEventListener('change', () => sendName());
   nameInput.addEventListener('keydown', (ev) => {
     ev.stopPropagation();
     if (ev.isComposing || (ev.key !== 'Enter' && ev.key !== 'Escape')) return;
     ev.preventDefault(); // the button gets the focus, not the key
-    if (ev.key === 'Escape') nameInput.value = myName;
+    if (ev.key === 'Escape') nameInput.value = sentName ?? myName;
     else sendName();
     nameList.hidden = true;
     nameBtn.focus();
   });
+  // connectedAs takes what the server knows after (re)connecting. A name it
+  // has not confirmed may have got lost with the connection: again.
+  const connectedAs = (name: string, color: string): void => {
+    const pending = sentName;
+    myColor = color;
+    showName(name);
+    if (pending !== null) sendName(pending);
+  };
   showGroup.append(nameMenu);
   top.append(titleInput, showGroup, tools);
 
@@ -1385,8 +1392,7 @@ export function startSlidesEditor(root: HTMLElement): void {
     stopEditing();
     collab = new SlidesCollabClient(deckObj, data.head, data.epoch, transport, data.userId);
     me = data.userId;
-    myColor = data.userColor;
-    showName(data.userName);
+    connectedAs(data.userName, data.userColor);
     readOnly = data.readonly;
     root.classList.toggle('sl-readonly', readOnly);
     titleInput.readOnly = readOnly;
@@ -1476,6 +1482,7 @@ export function startSlidesEditor(root: HTMLElement): void {
       case 'SLIDES_CAUGHT_UP':
         connEl.textContent = t('slides.saved', 'Saved');
         collab?.resume();
+        connectedAs(d.userName ?? '', d.userColor ?? '');
         chat.catchUp();
         if (collab?.hasPending()) connEl.textContent = t('slides.saving', 'Saving…');
         sendPresence();
