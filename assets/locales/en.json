@@ -478,5 +478,9 @@
   "slides.history.original": "Original version",
   "slides.history.current": "Current version",
   "slides.history.unavailable": "The history could not be loaded: {{error}}",
-  "slides.history.restored": "Restored: {{version}}. The history keeps what was there before."
+  "slides.history.restored": "Restored: {{version}}. The history keeps what was there before.",
+  "slides.list.bullet": "Bulleted list",
+  "slides.list.number": "Numbered list",
+  "slides.list.out": "Less indent",
+  "slides.list.in": "More indent"
 }

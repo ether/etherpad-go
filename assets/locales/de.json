@@ -450,5 +450,9 @@
 	"slides.history.original": "Ursprüngliche Version",
 	"slides.history.current": "Aktuelle Version",
 	"slides.history.unavailable": "Der Verlauf konnte nicht geladen werden: {{error}}",
-	"slides.history.restored": "Wiederhergestellt: {{version}}. Der vorherige Stand bleibt im Verlauf."
+	"slides.history.restored": "Wiederhergestellt: {{version}}. Der vorherige Stand bleibt im Verlauf.",
+	"slides.list.bullet": "Aufzählung",
+	"slides.list.number": "Nummerierte Liste",
+	"slides.list.out": "Einzug verkleinern",
+	"slides.list.in": "Einzug vergrößern"
 }
