@@ -467,5 +467,9 @@
   "slides.chat.send": "Send",
   "slides.chat.close": "Close chat",
   "slides.chat.empty": "No messages yet",
-  "slides.chat.loading": "Loading…"
+  "slides.chat.loading": "Loading…",
+  "slides.list.bullet": "Bulleted list",
+  "slides.list.number": "Numbered list",
+  "slides.list.out": "Less indent",
+  "slides.list.in": "More indent"
 }

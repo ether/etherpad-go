@@ -439,5 +439,9 @@
 	"slides.chat.send": "Senden",
 	"slides.chat.close": "Chat schließen",
 	"slides.chat.empty": "Noch keine Nachrichten",
-	"slides.chat.loading": "Lädt…"
+	"slides.chat.loading": "Lädt…",
+	"slides.list.bullet": "Aufzählung",
+	"slides.list.number": "Nummerierte Liste",
+	"slides.list.out": "Einzug verkleinern",
+	"slides.list.in": "Einzug vergrößern"
 }

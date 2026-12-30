@@ -60,6 +60,7 @@ export class SlidesCollabClient {
   // Undo entries hold the ops that undo a step, in the order to apply them;
   // the last entry applies to the deck as displayed.
   private undoStack: Op[][] = [];
+  private step = false;
   private redoStack: Op[][] = [];
   private group: Op[] | null = null;
   private mode: 'edit' | 'undo' | 'redo' = 'edit';
@@ -190,6 +191,15 @@ export class SlidesCollabClient {
     return entry;
   }
 
+  // ownStep makes the edits of this tick a step of their own for undo, though
+  // they change a text like the typing before them.
+  ownStep(): void {
+    this.closeGroup();
+    this.step = true;
+    this.group = [];
+    queueMicrotask(() => this.closeGroup());
+  }
+
   // record collects the inverses of one tick into one entry, last op first.
   private record(inverse: Op): void {
     if (this.group === null) {
@@ -203,12 +213,17 @@ export class SlidesCollabClient {
     const entry = this.group;
     this.group = null;
     if (!entry) return;
+    if (entry.length === 0) {
+      this.step = false;
+      return;
+    }
     if (this.mode === 'undo') {
       this.redoStack.push(entry);
       return;
     }
     const now = Date.now();
-    const typing = this.mode === 'edit' && entry.length === 1 && entry[0].type === 'text';
+    const typing = this.mode === 'edit' && !this.step && entry.length === 1 && entry[0].type === 'text';
+    this.step = false;
     const last = this.undoStack[this.undoStack.length - 1];
     if (typing && last && now - this.lastTyped < TYPING_MS && last.every((o) => sameText(o, entry[0]))) last.unshift(entry[0]);
     else this.undoStack.push(entry);
