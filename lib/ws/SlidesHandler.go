@@ -361,8 +361,11 @@ func (p *PadMessageHandler) sendSlidesVars(client *Client, session *ws.Session) 
 	if err != nil {
 		return
 	}
-	var color string
+	var name, color string
 	if a, err := p.authorManager.GetAuthor(session.Author); err == nil && a != nil {
+		if a.Name != nil {
+			name = *a.Name
+		}
 		color = a.ColorId
 	}
 	chatHead := -1
@@ -370,7 +373,7 @@ func (p *PadMessageHandler) sendSlidesVars(client *Client, session *ws.Session) 
 		chatHead = opened.ChatHead
 	}
 	encoded, err := json.Marshal([]any{"message", ws.SlidesVars{Type: "SLIDES_VARS", Data: ws.SlidesVarsData{
-		Deck: deckBytes, Head: head, Epoch: epoch, UserId: session.Author, UserColor: color, ReadOnly: session.ReadOnly,
+		Deck: deckBytes, Head: head, Epoch: epoch, UserId: session.Author, UserName: name, UserColor: color, ReadOnly: session.ReadOnly,
 		ChatHead: chatHead, ShowChat: p.showChat}}})
 	if err != nil {
 		return

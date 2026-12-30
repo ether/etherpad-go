@@ -55,6 +55,7 @@ interface SlidesVarsData {
   head: number;
   epoch: number;
   userId: string;
+  userName: string;
   userColor: string;
   readonly: boolean;
   chatHead: number;
@@ -163,6 +164,52 @@ export function startSlidesEditor(root: HTMLElement): void {
   );
   const chat = new SlidesChat((data) => socket.emit('message', { type: 'COLLABROOM', component: 'slides', data }), (id) => others.get(id)?.color);
   showGroup.append(chat.button);
+  // What the others see in the chat, the history and on the slide. It is the
+  // name in the text pads too.
+  const nameInput = document.createElement('input');
+  nameInput.className = 'sl-name';
+  nameInput.maxLength = 128;
+  nameInput.placeholder = t('slides.name', 'Your name');
+  nameInput.setAttribute('aria-label', t('slides.name', 'Your name'));
+  const nameMenu = popup('', [nameInput]);
+  const [nameBtn, nameList] = [...nameMenu.children] as HTMLElement[];
+  nameBtn.classList.add('sl-name-btn');
+  nameBtn.title = t('slides.name', 'Your name');
+  nameBtn.addEventListener('click', () => {
+    if (!nameList.hidden) nameInput.select();
+  });
+  let myName = '';
+  let sentName: string | null = null; // on its way to the server
+  let myColor = '';
+  const showName = (name: string): void => {
+    myName = name;
+    sentName = null;
+    if (document.activeElement !== nameInput) nameInput.value = name;
+    nameBtn.textContent = `${name || t('slides.name', 'Your name')} ▾`;
+  };
+  showName('');
+  const sendName = (): void => {
+    const name = nameInput.value.trim();
+    if (name === (sentName ?? myName)) return;
+    sentName = name;
+    // The server takes a name only together with a colour, and answers with
+    // USER_NEWINFO, which shows it.
+    socket.emit('message', {
+      type: 'COLLABROOM', component: 'slides',
+      data: { type: 'USERINFO_UPDATE', userInfo: { userId: me, name, colorId: /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(myColor) ? myColor : '#7c4dff' } },
+    });
+  };
+  nameInput.addEventListener('change', sendName);
+  nameInput.addEventListener('keydown', (ev) => {
+    ev.stopPropagation();
+    if (ev.isComposing || (ev.key !== 'Enter' && ev.key !== 'Escape')) return;
+    ev.preventDefault(); // the button gets the focus, not the key
+    if (ev.key === 'Escape') nameInput.value = myName;
+    else sendName();
+    nameList.hidden = true;
+    nameBtn.focus();
+  });
+  showGroup.append(nameMenu);
   top.append(titleInput, showGroup, tools);
 
   const main = el('div', 'sl-main');
@@ -1338,6 +1385,8 @@ export function startSlidesEditor(root: HTMLElement): void {
     stopEditing();
     collab = new SlidesCollabClient(deckObj, data.head, data.epoch, transport, data.userId);
     me = data.userId;
+    myColor = data.userColor;
+    showName(data.userName);
     readOnly = data.readonly;
     root.classList.toggle('sl-readonly', readOnly);
     titleInput.readOnly = readOnly;
@@ -1438,6 +1487,11 @@ export function startSlidesEditor(root: HTMLElement): void {
         chat.receive(d.messages ?? [], false);
         break;
       case 'USER_NEWINFO':
+        if (d.userInfo?.userId === me) {
+          myColor = d.userInfo.colorId || myColor;
+          showName(d.userInfo.name ?? '');
+        }
+        if (d.userInfo?.userId) chat.named(d.userInfo.userId, d.userInfo.name ?? '');
         // Someone came (back): tell them where this client is.
         sendPresence();
         break;

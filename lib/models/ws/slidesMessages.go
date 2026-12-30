@@ -36,6 +36,7 @@ type SlidesVarsData struct {
 	// sends it back (ClientReadyData.DeckEpoch).
 	Epoch     int    `json:"epoch"`
 	UserId    string `json:"userId"`
+	UserName  string `json:"userName"`
 	UserColor string `json:"userColor"`
 	ReadOnly  bool   `json:"readonly"`
 	// ChatHead is the number of the newest chat message, -1 for none.

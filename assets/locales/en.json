@@ -462,6 +462,7 @@
   "slides.theme.font": "Font of all slides",
   "slides.theme.font.default": "Default font",
   "slides.theme": "Theme",
+  "slides.name": "Your name",
   "slides.chat": "Chat",
   "slides.chat.placeholder": "Write a message",
   "slides.chat.send": "Send",
