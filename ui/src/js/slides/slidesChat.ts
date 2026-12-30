@@ -3,29 +3,17 @@
 // AI clients (MCP) read and write here too.
 import '@samtv12345/etherpad-webcomponents/EpChatPanel.js';
 import type { EpChatPanel } from '@samtv12345/etherpad-webcomponents';
+import { ChatLog, type ChatLine, type Range } from './chatLog';
 import { t } from './strings';
-
-export interface ChatLine {
-  text: string;
-  time?: number;
-  userId?: string;
-  userName?: string;
-}
-
-const PAGE = 50;
-const idOf = (m: ChatLine): string => `${m.time}|${m.userId}|${m.text}`;
 
 export class SlidesChat {
   readonly button = document.createElement('button');
   readonly panel = document.createElement('aside');
   private readonly view = document.createElement('ep-chat-panel') as EpChatPanel;
-  private lines: ChatLine[] = [];
-  private known = new Set<string>();
+  private log: ChatLog | null = null;
+  private asked: Range | null = null; // the older page that is on its way
   private me = '';
-  private oldest = 0; // index of the oldest message asked for
-  private head = -1; // index of the newest message there is
   private unread = 0;
-  private started = false; // the first page is there
 
   constructor(private send: (data: Record<string, unknown>) => void, private colorOf: (userId: string) => string | undefined) {
     this.button.type = 'button';
@@ -60,58 +48,55 @@ export class SlidesChat {
     this.draw();
   }
 
-  // start begins with the newest messages of a presentation.
-  start(data: { userId: string; chatHead: number; showChat: boolean }): void {
+  // start begins with the newest messages of a presentation. Who may only
+  // read has no chat, as in the pads.
+  start(data: { userId: string; chatHead: number; showChat: boolean; readonly: boolean }): void {
     this.me = data.userId;
-    this.button.hidden = !data.showChat;
-    if (!data.showChat) {
+    this.button.hidden = !data.showChat || data.readonly;
+    if (this.button.hidden) {
       this.panel.hidden = true;
       return;
     }
-    if (this.head >= 0) {
+    if (this.log) {
       this.catchUp();
       return;
     }
-    this.head = data.chatHead;
-    this.oldest = data.chatHead + 1;
+    this.log = new ChatLog(data.chatHead);
     this.older();
-  }
-
-  // catchUp asks for what was written while the connection was down.
-  catchUp(): void {
-    if (this.button.hidden) return;
-    this.send({ type: 'GET_CHAT_MESSAGES', start: this.head + 1, end: this.head + PAGE });
-  }
-
-  receive(messages: ChatLine[], live: boolean): void {
-    if (!live) this.view.loading = false;
-    let fresh = 0;
-    const newest = this.lines[this.lines.length - 1]?.time ?? 0;
-    for (const m of messages) {
-      if (this.known.has(idOf(m))) continue;
-      this.known.add(idOf(m));
-      this.lines.push(m);
-      // Not an older page, but what came while the connection was down.
-      if (live || (this.started && (m.time ?? 0) >= newest)) {
-        this.head++;
-        if (m.userId !== this.me) fresh++;
-      }
-    }
-    if (!live) this.started = true;
-    this.lines.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
-    if (this.panel.hidden) this.unread += fresh;
     this.draw();
   }
 
-  private older(): void {
-    if (this.oldest <= 0) {
-      this.started = true;
-      return;
+  // catchUp asks for what was written while the connection was down, and
+  // again for an older page whose answer got lost with it.
+  catchUp(): void {
+    if (this.button.hidden || !this.log) return;
+    if (this.asked) this.ask(this.asked);
+    this.ask(this.log.newer());
+  }
+
+  receive(messages: ChatLine[], live: boolean): void {
+    if (!this.log || this.button.hidden) return;
+    const { fresh, again } = this.log.add(messages, live);
+    if (again) this.ask(this.log.newer());
+    const older = this.asked;
+    if (!live && older && (messages.length === 0 || messages.some((m) => m.num !== undefined && m.num <= older.end))) {
+      this.asked = null;
+      this.view.loading = false;
     }
-    const end = this.oldest - 1;
-    this.oldest = Math.max(0, this.oldest - PAGE);
+    if (this.panel.hidden) this.unread += fresh.filter((m) => m.userId !== this.me).length;
+    this.draw();
+  }
+
+  private ask(r: Range): void {
+    this.send({ type: 'GET_CHAT_MESSAGES', ...r });
+  }
+
+  private older(): void {
+    if (this.asked) return;
+    this.asked = this.log?.older() ?? null;
+    if (!this.asked) return;
     this.view.loading = true;
-    this.send({ type: 'GET_CHAT_MESSAGES', start: this.oldest, end });
+    this.ask(this.asked);
   }
 
   private toggle(open: boolean): void {
@@ -132,9 +117,9 @@ export class SlidesChat {
     this.button.textContent = this.unread > 0 ? `${t('slides.chat', 'Chat')} (${this.unread})` : t('slides.chat', 'Chat');
     this.button.setAttribute('aria-expanded', String(!this.panel.hidden));
     this.button.classList.toggle('sl-unread', this.unread > 0);
-    this.view.hasMore = this.oldest > 0;
-    this.view.messages = this.lines.map((m) => ({
-      id: idOf(m),
+    this.view.hasMore = this.log?.hasMore ?? false;
+    this.view.messages = (this.log?.lines() ?? []).map((m, i) => ({
+      id: m.num === undefined ? `system-${i}` : String(m.num),
       author: m.userName || t('slides.anonymous', 'Anonymous'),
       authorColor: (m.userId && this.colorOf(m.userId)) || undefined,
       time: m.time ? new Date(m.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
