@@ -101,6 +101,51 @@ test('a name reaches the chat, the others and the next visit', async ({ page, br
   await context.close();
 });
 
+test('a name set while the connection is slow or down is not lost', async ({ page }) => {
+  let down = false;
+  let hold = false;
+  let current: WebSocketRoute | null = null;
+  const held: (string | Buffer)[] = [];
+  await page.routeWebSocket(/.*/, (ws) => {
+    if (down) {
+      void ws.close();
+      return;
+    }
+    current = ws;
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => (hold ? held.push(m) : ws.send(m)));
+  });
+  await open(page, newId());
+  const name = page.locator('.sl-name');
+  const button = page.locator('.sl-name-btn');
+
+  // Cancelled before the answer to the first name is there.
+  hold = true;
+  await button.click();
+  await name.fill('Ada');
+  await page.keyboard.press('Enter');
+  await button.click();
+  await name.fill('Not this');
+  await page.keyboard.press('Escape');
+  hold = false;
+  for (const m of held) current!.send(m);
+  await expect(button).toContainText('Ada');
+  await page.reload();
+  await expect(button).toContainText('Ada');
+
+  down = true;
+  await current!.close();
+  await expect(page.locator('.sl-conn')).toContainText('Reconnecting');
+  await button.click();
+  await name.fill('Grace');
+  await page.keyboard.press('Enter');
+  down = false;
+  await expect(button).toContainText('Grace', { timeout: 30000 });
+  await page.reload();
+  await expect(button).toContainText('Grace');
+});
+
 test('who may only read has no chat', async ({ page }) => {
   await page.routeWebSocket(/.*/, (ws) => {
     const server = ws.connectToServer();
