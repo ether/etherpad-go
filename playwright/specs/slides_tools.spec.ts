@@ -52,13 +52,27 @@ test('the chat reaches the others, and its keys do not reach the slide', async (
   await text(page).fill('Still there?');
   await text(page).press('Enter');
   await expect(lines(page)).toHaveCount(3);
+  await text(page).fill('Still there?');
+  await text(page).press('Enter');
+  await expect(lines(page)).toHaveCount(4);
   down = false;
-  await expect(lines(other)).toHaveCount(3, { timeout: 30000 });
+  await expect(lines(other)).toHaveCount(4, { timeout: 30000 });
 
   await page.reload();
   await page.locator('.sl-chat-btn').click();
-  await expect(lines(page)).toHaveCount(3);
+  await expect(lines(page)).toHaveCount(4);
   await context.close();
+});
+
+test('who may only read has no chat', async ({ page }) => {
+  await page.routeWebSocket(/.*/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => ws.send(String(m).replace('"readonly":false', '"readonly":true')));
+  });
+  await open(page, newId());
+  await expect(page.locator('.sl-conn')).toHaveText('Read only');
+  await expect(page.locator('.sl-chat-btn')).toBeHidden();
 });
 
 test('a dragged element stops at the middle of the slide', async ({ page }) => {
