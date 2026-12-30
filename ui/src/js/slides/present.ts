@@ -6,6 +6,7 @@ import type { Deck, Slide } from './model';
 import { renderSlide } from './render';
 import { SLIDES_CSS } from './slidesTheme';
 import { boxText } from './text';
+import { t } from './strings';
 
 export interface ShowOptions {
   deck(): Deck;
@@ -47,7 +48,7 @@ export function startShow(opts: ShowOptions): Show {
   overlay.className = 'sl-show';
   overlay.tabIndex = -1;
   overlay.setAttribute('role', 'dialog');
-  overlay.setAttribute('aria-label', 'Presentation');
+  overlay.setAttribute('aria-label', t('slides.presentation', 'Presentation'));
   const stage = document.createElement('div');
   stage.className = 'sl-show-stage';
   const count = document.createElement('span');
@@ -67,12 +68,12 @@ export function startShow(opts: ShowOptions): Show {
     });
     bar.appendChild(b);
   };
-  barButton('‹', 'Previous slide', () => go(-1));
+  barButton('‹', t('slides.previous', 'Previous slide'), () => go(-1));
   bar.appendChild(count);
-  barButton('›', 'Next slide', () => go(1));
-  barButton('Notes', 'Presenter view (P)', () => openSpeaker());
-  if (document.fullscreenEnabled) barButton('⛶', 'Full screen (F)', () => toggleFullscreen());
-  barButton('✕', 'End the presentation (Esc)', () => close());
+  barButton('›', t('slides.next', 'Next slide'), () => go(1));
+  barButton(t('slides.notes.short', 'Notes'), t('slides.presenter.key', 'Presenter view (P)'), () => openSpeaker());
+  if (document.fullscreenEnabled) barButton('⛶', t('slides.fullscreen', 'Full screen (F)'), () => toggleFullscreen());
+  barButton('✕', t('slides.end', 'End the presentation (Esc)'), () => close());
 
   // --- drawing -------------------------------------------------------------------
 
@@ -105,7 +106,7 @@ export function startShow(opts: ShowOptions): Show {
     }
     const now = ended ? undefined : slides[index];
     overlay.classList.toggle('sl-show-black', black);
-    draw(stage, now, 'End of the presentation');
+    draw(stage, now, t('slides.ended', 'End of the presentation'));
     count.textContent = `${ended ? slides.length : index + 1} / ${slides.length}`;
     drawSpeaker(slides, now);
   };
@@ -142,7 +143,7 @@ export function startShow(opts: ShowOptions): Show {
       return;
     }
     const doc = speaker.document;
-    doc.title = 'Presenter view';
+    doc.title = t('slides.presenter', 'Presenter view');
     const style = doc.createElement('style');
     style.textContent = SLIDES_CSS;
     doc.head.appendChild(style);
@@ -151,14 +152,22 @@ export function startShow(opts: ShowOptions): Show {
       <div class="sl-speaker-now"></div>
       <div class="sl-speaker-side">
         <div class="sl-speaker-next"></div>
-        <div class="sl-speaker-notes" tabindex="0" aria-label="Speaker notes"></div>
+        <div class="sl-speaker-notes" tabindex="0"></div>
       </div>
       <div class="sl-speaker-bar">
-        <button type="button" data-step="-1" aria-label="Previous slide">‹ Back</button>
-        <button type="button" data-step="1" aria-label="Next slide">Next ›</button>
+        <button type="button" data-step="-1"></button>
+        <button type="button" data-step="1"></button>
         <span class="sl-speaker-count"></span>
         <span class="sl-speaker-time"></span>
       </div>`;
+    const say = (selector: string, label: string, text?: string): void => {
+      const node = doc.querySelector<HTMLElement>(selector)!;
+      node.setAttribute('aria-label', label);
+      if (text) node.textContent = text;
+    };
+    say('.sl-speaker-notes', t('slides.notes', 'Speaker notes'));
+    say('[data-step="-1"]', t('slides.previous', 'Previous slide'), `‹ ${t('slides.previous.short', 'Back')}`);
+    say('[data-step="1"]', t('slides.next', 'Next slide'), `${t('slides.next.short', 'Next')} ›`);
     doc.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) =>
       b.addEventListener('click', () => go(b.dataset.step === '1' ? 1 : -1)),
     );
@@ -173,9 +182,9 @@ export function startShow(opts: ShowOptions): Show {
   const drawSpeaker = (slides: Slide[], now: Slide | undefined): void => {
     if (!speaker || speaker.closed) return;
     const q = (cls: string): HTMLElement => speaker!.document.querySelector<HTMLElement>(`.${cls}`)!;
-    draw(q('sl-speaker-now'), now, 'End of the presentation');
-    draw(q('sl-speaker-next'), now && slides[index + 1], now ? 'Last slide' : '');
-    q('sl-speaker-notes').textContent = now ? boxText(now.notes) || 'No notes for this slide.' : '';
+    draw(q('sl-speaker-now'), now, t('slides.ended', 'End of the presentation'));
+    draw(q('sl-speaker-next'), now && slides[index + 1], now ? t('slides.last', 'Last slide') : '');
+    q('sl-speaker-notes').textContent = now ? boxText(now.notes) || t('slides.noNotes', 'No notes for this slide.') : '';
     q('sl-speaker-count').textContent = count.textContent;
   };
 

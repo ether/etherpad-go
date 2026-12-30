@@ -38,6 +38,9 @@ type SlidesVarsData struct {
 	UserId    string `json:"userId"`
 	UserColor string `json:"userColor"`
 	ReadOnly  bool   `json:"readonly"`
+	// ChatHead is the number of the newest chat message, -1 for none.
+	ChatHead int  `json:"chatHead"`
+	ShowChat bool `json:"showChat"`
 }
 
 // SlidesOpResult acknowledges (ACCEPT_SLIDES_OP, NewRev) or refuses

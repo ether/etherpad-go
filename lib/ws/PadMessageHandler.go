@@ -102,6 +102,8 @@ type PadMessageHandler struct {
 	// slidesManager orders and stores the decks (document type "slides").
 	slidesManager *slidesdoc.Manager
 	slides        slidesState
+	// showChat: the settings do not hide the chat (padOptions.showChat).
+	showChat bool
 	// slidesSessions: session id -> the deck it joined.
 	slidesSessions sync.Map
 	retention      *pad.Retention
@@ -127,6 +129,7 @@ func NewPadMessageHandler(db db2.DataStore, hooks *hooks.Hook, padManager *pad.M
 		hooks:          hooks,
 		sheetManager:   sheetdoc.NewManager(db),
 		slidesManager:  slidesdoc.NewManager(db),
+		showChat:       cfg == nil || cfg.PadOptions.ShowChat,
 		deletionTokens: pad.NewDeletionTokens(db),
 	}
 	padMessageHandler.padChannels = NewChannelOperator(&padMessageHandler)

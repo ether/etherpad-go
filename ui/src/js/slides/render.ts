@@ -2,6 +2,7 @@
 // with an SVG for its shape or line and a text layer on top. The editor
 // canvas, the thumbnails and later the presenter all use this.
 import type { Deck, Slide, SlideElement } from './model';
+import { t } from './strings';
 import { assetUrl } from './images';
 import { renderText } from './text';
 
@@ -117,7 +118,7 @@ export function renderElement(deck: Deck, e: SlideElement): HTMLElement {
     img.addEventListener('error', () => {
       const missing = document.createElement('div');
       missing.className = 'sl-image-missing';
-      missing.textContent = e.alt || 'Image not found';
+      missing.textContent = e.alt || t('slides.image.missing', 'Image not found');
       img.replaceWith(missing);
     });
     img.src = assetUrl(e.asset ?? '');

@@ -41,6 +41,7 @@ body { margin: 0; overflow: hidden; font: 14px system-ui, -apple-system, "Segoe 
   display: flex; flex-direction: column; background: var(--sl-chrome); border: 1px solid var(--sl-border); border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0,0,0,.15);
 }
+.sl-menu-end { left: auto; right: 0; }
 .sl-menu-list[hidden] { display: none; }
 .sl-menu-item { text-align: left; }
 .sl-color { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px; cursor: pointer; }
@@ -111,6 +112,15 @@ body { margin: 0; overflow: hidden; font: 14px system-ui, -apple-system, "Segoe 
 .sl-h-ne { left: 100%; top: 0; cursor: nesw-resize; } .sl-h-e { left: 100%; top: 50%; cursor: ew-resize; }
 .sl-h-se { left: 100%; top: 100%; cursor: nwse-resize; } .sl-h-s { left: 50%; top: 100%; cursor: ns-resize; }
 .sl-h-sw { left: 0; top: 100%; cursor: nesw-resize; } .sl-h-w { left: 0; top: 50%; cursor: ew-resize; }
+.sl-guide { position: absolute; background: #e0218a; pointer-events: none; }
+.sl-guide-x { top: 0; bottom: 0; width: calc(1px * var(--inv, 1)); }
+.sl-guide-y { left: 0; right: 0; height: calc(1px * var(--inv, 1)); }
+.sl-chat { width: 300px; flex: none; min-height: 0; display: flex; background: var(--sl-chrome); border-left: 1px solid var(--sl-border); }
+.sl-chat[hidden] { display: none; }
+.sl-chat ep-chat-panel { flex: 1; min-width: 0; height: 100%; }
+.sl-unread { font-weight: 700; color: var(--sl-accent); }
+.sl-menu-list .sl-color { padding: 4px 8px; }
+.sl-menu-list .sl-select { margin: 4px 8px; }
 .sl-rot { left: 50%; top: calc(-28px * var(--inv, 1)); border-radius: 50%; cursor: grab; }
 .sl-remote { position: absolute; box-sizing: border-box; border: calc(2px * var(--inv, 1)) solid var(--c); pointer-events: none; transform-origin: 50% 50%; }
 .sl-remote-name {
@@ -166,6 +176,7 @@ a.sl-btn { text-decoration: none; }
   .sl-thumb { flex: none; }
   .sl-thumb-num { display: none; }
   .sl-thumb-dots { left: 6px; }
+  .sl-chat { position: fixed; inset: 0; z-index: 30; width: auto; border: 0; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
   .sl-notes { height: 56px; margin: 0 8px 8px; font-size: 16px; }
 }
 `;
