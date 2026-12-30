@@ -304,9 +304,10 @@ export class SlideTextEditor {
     if (sel && ins !== '') this.replace(sel.start, sel.end, ins);
   }
 
-  private replace(start: number, end: number, ins: string): void {
+  private replace(from: number, to: number, ins: string): void {
     const t = this.host.text();
-    if (!t || (start === end && ins === '')) return;
+    if (!t || (from === to && ins === '')) return;
+    const { start, end } = this.map.replaced(this.map.toScreen(from), this.map.toScreen(to), ins);
     const formats = this.typing?.at === start && ins !== '' ? this.typing.formats : undefined;
     this.typing = null;
     this.next = { start: start + ins.length, end: start + ins.length };
@@ -327,8 +328,7 @@ export class SlideTextEditor {
       return;
     }
     const now = boxText(t);
-    let start = this.map.toText(d.start);
-    let end = d.del > 0 ? this.map.toText(d.start + d.del) : start;
+    let { start, end } = this.map.replaced(d.start, d.start + d.del, d.ins);
     if (now !== this.shown) {
       start = moveCaret(this.shown, now, start);
       end = Math.max(start, moveCaret(this.shown, now, end));

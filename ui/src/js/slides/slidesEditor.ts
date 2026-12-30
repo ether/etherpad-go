@@ -631,10 +631,8 @@ export function startSlidesEditor(root: HTMLElement): void {
     const target = d?.textOf(currentSlide, undefined);
     if (!d || !target) return;
     const change = diffSplice(notesShown(), notes.value);
-    const map = new Shown(target, d.pool);
-    const cs = change && replaceChangeset(
-      target, map.toText(change.start), change.del > 0 ? map.toText(change.start + change.del) : map.toText(change.start), change.ins, me, d.pool,
-    );
+    const place = change && new Shown(target, d.pool).replaced(change.start, change.start + change.del, change.ins);
+    const cs = place && replaceChangeset(target, place.start, place.end, change.ins, me, d.pool);
     if (cs && tooLong(cs)) {
       flash('This text is too long.');
       notes.value = notesText;

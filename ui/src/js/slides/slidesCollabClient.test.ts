@@ -502,6 +502,17 @@ describe('text helpers', () => {
     for (let i = 0; i <= s.text.length; i++) expect(s.toScreen(s.toText(i))).toBe(i);
   });
 
+  it('keeps the marker of the line after deleted ones', () => {
+    const d = new Deck();
+    const s = new Shown(listText(d, [['', 'x'], ['bullet1', 'ab'], ['bullet2', 'cd']]), d.pool); // x\n*ab\n*cd
+    expect(s.replaced(0, 2, '')).toEqual({ start: 0, end: 2 }); // the line x
+    expect(s.replaced(2, 5, '')).toEqual({ start: 2, end: 6 }); // the item ab
+    expect(s.replaced(1, 2, '')).toEqual({ start: 1, end: 3 }); // x and ab are joined
+    expect(s.replaced(0, 2, 'y')).toEqual({ start: 0, end: 3 });
+    expect(s.linesOf(3, 7).map((l) => l.list)).toEqual(['bullet1']);
+    expect(s.linesOf(7, 7).map((l) => l.list)).toEqual(['bullet2']);
+  });
+
   it('numbers lists by level', () => {
     expect(labels(['number1', 'number1', 'number2', 'number2', 'bullet3', 'number1', 'number2', '', 'number1', 'indent1', 'bullet1']))
       .toEqual(['1.', '2.', '1.', '2.', '•', '3.', '1.', '', '1.', '', '•']);

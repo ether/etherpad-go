@@ -74,9 +74,23 @@ export class Shown {
     return this.lines.find((l) => at <= l.end) ?? this.lines[this.lines.length - 1];
   }
 
-  // linesOf are the lines a range touches.
+  // linesOf are the lines a range touches; not the one it ends in front of.
   linesOf(start: number, end: number): Line[] {
-    return this.lines.filter((l) => l.end >= start && l.start <= end);
+    return this.lines.filter((l) => l.end >= start && (start === end ? l.start <= end : l.start + (l.marker ? 1 : 0) < end || l.start <= start));
+  }
+
+  // replaced is what goes when `ins` takes the place of a stretch on screen.
+  // Whole lines go with their own marker and leave that of the next line;
+  // when lines are joined, the marker between them goes.
+  replaced(start: number, end: number, ins: string): { start: number; end: number } {
+    const from = this.toText(start);
+    if (start === end) return { start: from, end: from };
+    const to = this.toText(end);
+    const first = this.lineAt(from);
+    const last = this.lineAt(to);
+    const whole = (ins === '' || ins.endsWith('\n')) && first !== last
+      && from === first.start + (first.marker ? 1 : 0) && to === last.start + (last.marker ? 1 : 0);
+    return whole ? { start: first.start, end: last.start } : { start: from, end: to };
   }
 }
 

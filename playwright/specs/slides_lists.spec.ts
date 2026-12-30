@@ -90,3 +90,15 @@ test('a selection over list items is replaced as seen', async ({ page }) => {
   await page.keyboard.type('new');
   expect(await stored(page, id)).toBe('- new');
 });
+
+test('whole lines go without touching the item below', async ({ page }) => {
+  const id = await open(page, 'plain\n- one\n- two');
+  await box(page).dblclick();
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Delete');
+  expect(await stored(page, id)).toBe('- one\n- two');
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.locator('.sl-list-number').click();
+  expect(await stored(page, id)).toBe('1. one\n- two');
+});
