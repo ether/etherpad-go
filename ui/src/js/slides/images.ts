@@ -1,5 +1,7 @@
 // Images of a presentation: made fit for the server here (PNG, JPEG or GIF,
 // not too large), stored there under their hash, and shown from there.
+import { t } from './strings';
+
 
 export interface StoredImage {
   hash: string;
@@ -92,12 +94,12 @@ async function prepareImage(file: File): Promise<Blob> {
     try {
       await img.decode(); // also tells a damaged file
     } catch {
-      throw new ImageError(`The browser cannot read "${file.name}".`);
+      throw new ImageError(t('slides.image.unreadable', 'The browser cannot read "{{name}}".', { name: file.name }));
     }
     const fits = source.size <= MAX_BYTES && img.naturalWidth * img.naturalHeight <= MAX_PIXELS;
     if (fits && format && !(format === 'image/jpeg' && jpegTells(bytes))) return source;
     // Drawing would keep only the first picture of an animation.
-    if (format === 'image/gif') throw new ImageError('This GIF is too large. Up to 4 MB work.');
+    if (format === 'image/gif') throw new ImageError(t('slides.image.gif', 'This GIF is too large. Up to 4 MB work.'));
 
     const type = format === 'image/jpeg' ? 'image/jpeg' : 'image/png';
     let side = MAX_SIDE;
@@ -111,7 +113,7 @@ async function prepareImage(file: File): Promise<Blob> {
       const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, type, 0.9));
       if (blob && blob.size <= MAX_BYTES) return blob;
     }
-    throw new ImageError(`"${file.name}" is too large.`);
+    throw new ImageError(t('slides.image.tooLarge', '"{{name}}" is too large.', { name: file.name }));
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -123,17 +125,17 @@ export async function uploadImage(file: File): Promise<StoredImage> {
   try {
     res = await fetch(assetUrl('').replace(/\/$/, ''), { method: 'POST', body, headers: { 'Content-Type': body.type }, credentials: 'same-origin' });
   } catch {
-    throw new ImageError('The image could not be sent. Try again when you are connected.');
+    throw new ImageError(t('slides.image.notSent', 'The image could not be sent. Try again when you are connected.'));
   }
   if (res.ok) return (await res.json()) as StoredImage;
   switch (res.status) {
     case 403:
-      throw new ImageError('You may not add images here.');
+      throw new ImageError(t('slides.image.forbidden', 'You may not add images here.'));
     case 413:
-      throw new ImageError(`"${file.name}" is too large.`);
+      throw new ImageError(t('slides.image.tooLarge', '"{{name}}" is too large.', { name: file.name }));
     case 507:
-      throw new ImageError('The images of this presentation take too much space together.');
+      throw new ImageError(t('slides.image.full', 'The images of this presentation take too much space together.'));
     default:
-      throw new ImageError(`"${file.name}" could not be added.`);
+      throw new ImageError(t('slides.image.failed', '"{{name}}" could not be added.', { name: file.name }));
   }
 }

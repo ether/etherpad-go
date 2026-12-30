@@ -21,6 +21,8 @@ type ChatBroadCastMessage struct {
 }
 
 type ChatMessageSendEvent struct {
+	// Num is the message's number in the pad's chat.
+	Num      *int    `json:"num,omitempty"`
 	Text     string  `json:"text"`
 	Time     *int64  `json:"time,omitempty"`
 	UserId   *string `json:"userId,omitempty"`
@@ -37,6 +39,8 @@ type ChatMessageData struct {
 }
 
 type ChatMessageSendData struct {
+	// Num is the message's number in the pad's chat.
+	Num      *int    `json:"num,omitempty"`
 	Text     string  `json:"text"`
 	Time     *int64  `json:"time,omitempty"`
 	UserId   *string `json:"userId,omitempty"`

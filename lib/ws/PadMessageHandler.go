@@ -102,6 +102,8 @@ type PadMessageHandler struct {
 	// slidesManager orders and stores the decks (document type "slides").
 	slidesManager *slidesdoc.Manager
 	slides        slidesState
+	// showChat: the settings do not hide the chat (padOptions.showChat).
+	showChat bool
 	// slidesSessions: session id -> the deck it joined.
 	slidesSessions sync.Map
 	retention      *pad.Retention
@@ -127,6 +129,7 @@ func NewPadMessageHandler(db db2.DataStore, hooks *hooks.Hook, padManager *pad.M
 		hooks:          hooks,
 		sheetManager:   sheetdoc.NewManager(db),
 		slidesManager:  slidesdoc.NewManager(db),
+		showChat:       cfg == nil || cfg.PadOptions.ShowChat,
 		deletionTokens: pad.NewDeletionTokens(db),
 	}
 	padMessageHandler.padChannels = NewChannelOperator(&padMessageHandler)
@@ -770,6 +773,7 @@ func (p *PadMessageHandler) HandleMessage(message any, client *Client, retrieved
 			var convertedMessages = make([]ws.ChatMessageSendData, 0, len(*chatMessages))
 			for _, msg := range *chatMessages {
 				convertedMessages = append(convertedMessages, ws.ChatMessageSendData{
+					Num:      &msg.Head,
 					Time:     msg.Time,
 					Text:     msg.Message,
 					UserId:   msg.AuthorId,
@@ -1150,10 +1154,11 @@ func (p *PadMessageHandler) AppendChat(padID string, chatMessage ws.ChatMessageD
 	}
 	// pad.appendChatMessage() ignores the displayName property so we don't need to wait for
 	// authorManager.getAuthorName() to resolve before saving the message to the database.
-	_, err = retrievedPad.AppendChatMessage(chatMessage.AuthorId, *chatMessage.Time, chatMessage.Text)
+	stored, err := retrievedPad.AppendChatMessage(chatMessage.AuthorId, *chatMessage.Time, chatMessage.Text)
 	if err != nil {
 		return fmt.Errorf("appending the message: %w", err)
 	}
+	num := *stored
 	authorName, err := p.authorManager.GetAuthorName(*chatMessage.AuthorId)
 	if err != nil {
 		p.Logger.Warn("Error retrieving author name for chat message", err)
@@ -1169,6 +1174,7 @@ func (p *PadMessageHandler) AppendChat(padID string, chatMessage ws.ChatMessageD
 			Type    string                  `json:"type"`
 			Message ws.ChatMessageSendEvent `json:"message"`
 		}{Type: "CHAT_MESSAGE", Message: ws.ChatMessageSendEvent{
+			Num:      &num,
 			Time:     chatMessage.Time,
 			Text:     chatMessage.Text,
 			UserId:   chatMessage.AuthorId,

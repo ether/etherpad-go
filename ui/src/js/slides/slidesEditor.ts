@@ -22,6 +22,7 @@ import {
   type Op,
   type Slide,
   type SlideElement,
+  type Theme,
 } from './model';
 import { SlidesCollabClient } from './slidesCollabClient';
 import { placeElement, renderSlide } from './render';
@@ -45,6 +46,9 @@ import { SlideTextEditor, nextList } from './slideTextEditor';
 import { SLIDES_CSS } from './slidesTheme';
 import { ImageError, fitted, imageFiles, uploadImage } from './images';
 import { startShow, type Show } from './present';
+import { t } from './strings';
+import { NO_SNAP, bounds, snapEdges, snapMove, type Snap } from './guides';
+import { SlidesChat } from './slidesChat';
 
 interface SlidesVarsData {
   deck: DeckData;
@@ -53,6 +57,8 @@ interface SlidesVarsData {
   userId: string;
   userColor: string;
   readonly: boolean;
+  chatHead: number;
+  showChat: boolean;
 }
 
 interface Presence {
@@ -64,30 +70,33 @@ interface Presence {
   editing?: string;
 }
 
-const LAYOUT_NAMES: Record<string, string> = {
-  title: 'Title',
-  'title-content': 'Title and content',
-  section: 'Section header',
-  blank: 'Blank',
-};
+const layoutNames = (): Record<string, string> => ({
+  title: t('slides.layout.title', 'Title'),
+  'title-content': t('slides.layout.titleContent', 'Title and content'),
+  section: t('slides.layout.section', 'Section header'),
+  blank: t('slides.layout.blank', 'Blank'),
+});
 
-const SHAPE_NAMES: Record<string, string> = {
-  rect: 'Rectangle',
-  roundRect: 'Rounded rectangle',
-  ellipse: 'Ellipse',
-  triangle: 'Triangle',
-  diamond: 'Diamond',
-  rightArrow: 'Arrow right',
-  leftArrow: 'Arrow left',
-  star5: 'Star',
-  callout: 'Callout',
-};
+const shapeNames = (): Record<string, string> => ({
+  rect: t('slides.shape.rect', 'Rectangle'),
+  roundRect: t('slides.shape.roundRect', 'Rounded rectangle'),
+  ellipse: t('slides.shape.ellipse', 'Ellipse'),
+  triangle: t('slides.shape.triangle', 'Triangle'),
+  diamond: t('slides.shape.diamond', 'Diamond'),
+  rightArrow: t('slides.shape.rightArrow', 'Arrow right'),
+  leftArrow: t('slides.shape.leftArrow', 'Arrow left'),
+  star5: t('slides.shape.star5', 'Star'),
+  callout: t('slides.shape.callout', 'Callout'),
+});
 
-const PLACEHOLDERS: Record<string, string> = {
-  title: 'Click to add title',
-  subtitle: 'Click to add subtitle',
-  body: 'Click to add text',
-};
+const placeholders = (): Record<string, string> => ({
+  title: t('slides.placeholder.title', 'Click to add title'),
+  subtitle: t('slides.placeholder.subtitle', 'Click to add subtitle'),
+  body: t('slides.placeholder.body', 'Click to add text'),
+});
+
+// Fonts most computers have; a file for PowerPoint names them.
+const FONTS = ['', 'Arial', 'Calibri', 'Georgia', 'Helvetica', 'Segoe UI', 'Times New Roman', 'Trebuchet MS', 'Verdana', 'Courier New'];
 
 const newId = (): string => {
   const bytes = new Uint8Array(6);
@@ -129,32 +138,38 @@ export function startSlidesEditor(root: HTMLElement): void {
   const top = el('header', 'sl-topbar');
   const titleInput = document.createElement('input');
   titleInput.className = 'sl-title';
-  titleInput.placeholder = 'Untitled presentation';
+  titleInput.placeholder = t('slides.untitled', 'Untitled presentation');
   titleInput.maxLength = 200;
-  titleInput.setAttribute('aria-label', 'Presentation title');
+  titleInput.setAttribute('aria-label', t('slides.title', 'Presentation title'));
   const tools = el('div', 'sl-tools');
   // For readers too, so not among the tools.
   const showGroup = el('div', 'sl-group sl-show-group');
   const exportLink = document.createElement('a');
   exportLink.className = 'sl-btn';
-  exportLink.textContent = 'Download .pptx';
+  exportLink.textContent = t('slides.download', 'Download .pptx');
   exportLink.href = `${encodeURIComponent(padId)}/export.pptx`;
   exportLink.addEventListener('click', (ev) => {
     if (!collab?.hasPending()) return;
     ev.preventDefault();
-    flash('Your last changes are still being saved. Try again in a moment.');
+    flash(t('slides.stillSaving', 'Your last changes are still being saved. Try again in a moment.'));
   });
   showGroup.append(
-    menu('Present', [['here', 'From this slide'], ['start', 'From the beginning'], ['speaker', 'With presenter view']], (v) => present(v)),
+    menu(t('slides.present', 'Present'), [
+      ['here', t('slides.present.here', 'From this slide')],
+      ['start', t('slides.present.start', 'From the beginning')],
+      ['speaker', t('slides.present.speaker', 'With presenter view')],
+    ], (v) => present(v)),
     exportLink,
   );
+  const chat = new SlidesChat((data) => socket.emit('message', { type: 'COLLABROOM', component: 'slides', data }), (id) => others.get(id)?.color);
+  showGroup.append(chat.button);
   top.append(titleInput, showGroup, tools);
 
   const main = el('div', 'sl-main');
   const sidebar = el('nav', 'sl-sidebar');
-  sidebar.setAttribute('aria-label', 'Slides');
+  sidebar.setAttribute('aria-label', t('slides.slides', 'Slides'));
   const thumbs = el('div', 'sl-thumbs');
-  const addSlideBtn = button('+ New slide', 'sl-add-slide', () => addSlide('title-content'));
+  const addSlideBtn = button(`+ ${t('slides.newSlide', 'New slide')}`, 'sl-add-slide', () => addSlide('title-content'));
   sidebar.append(thumbs, addSlideBtn);
 
   const work = el('div', 'sl-work');
@@ -163,10 +178,10 @@ export function startSlidesEditor(root: HTMLElement): void {
   stage.appendChild(canvasHolder);
   const notes = document.createElement('textarea');
   notes.className = 'sl-notes';
-  notes.placeholder = 'Speaker notes';
-  notes.setAttribute('aria-label', 'Speaker notes');
+  notes.placeholder = t('slides.notes', 'Speaker notes');
+  notes.setAttribute('aria-label', t('slides.notes', 'Speaker notes'));
   work.append(stage, notes);
-  main.append(sidebar, work);
+  main.append(sidebar, work, chat.panel);
 
   const status = el('footer', 'sl-status');
   const connEl = el('span', 'sl-conn');
@@ -174,7 +189,7 @@ export function startSlidesEditor(root: HTMLElement): void {
   const countEl = el('span', 'sl-count');
   status.append(countEl, flashEl, connEl);
   root.append(top, main, status);
-  connEl.textContent = 'Connecting…';
+  connEl.textContent = t('slides.connecting', 'Connecting…');
 
   let flashTimer: ReturnType<typeof setTimeout> | null = null;
   const flash = (msg: string): void => {
@@ -185,45 +200,55 @@ export function startSlidesEditor(root: HTMLElement): void {
 
   // --- toolbar -------------------------------------------------------------------
 
-  const layoutMenu = menu('New slide', LAYOUTS.map((l) => [l, LAYOUT_NAMES[l] ?? l]), (l) => addSlide(l));
-  const textBtn = button('Text box', 'sl-btn', () => addTextBox());
-  const shapeMenu = menu('Shape', SHAPES.map((s) => [s, SHAPE_NAMES[s] ?? s]), (s) => addShape(s));
-  const lineBtn = button('Line', 'sl-btn', () => addLine('line'));
-  const arrowBtn = button('Arrow', 'sl-btn', () => addLine('arrow'));
-  const frontBtn = button('Bring forward', 'sl-btn', () => reorder(1));
-  const backBtn = button('Send backward', 'sl-btn', () => reorder(-1));
-  const deleteBtn = button('Delete', 'sl-btn sl-danger', () => deleteSelected());
+  const layoutMenu = menu(t('slides.newSlide', 'New slide'), LAYOUTS.map((l) => [l, layoutNames()[l] ?? l]), (l) => addSlide(l));
+  const textBtn = button(t('slides.textBox', 'Text box'), 'sl-btn', () => addTextBox());
+  const shapeMenu = menu(t('slides.shape', 'Shape'), SHAPES.map((s) => [s, shapeNames()[s] ?? s]), (s) => addShape(s));
+  const lineBtn = button(t('slides.line', 'Line'), 'sl-btn', () => addLine('line'));
+  const arrowBtn = button(t('slides.arrow', 'Arrow'), 'sl-btn', () => addLine('arrow'));
+  const frontBtn = button(t('slides.forward', 'Bring forward'), 'sl-btn', () => reorder(1));
+  const backBtn = button(t('slides.backward', 'Send backward'), 'sl-btn', () => reorder(-1));
+  const deleteBtn = button(t('slides.delete', 'Delete'), 'sl-btn sl-danger', () => deleteSelected());
 
-  const fillInput = colorInput('Fill colour', 'Fill', (v) => patchSelected({ fill: v }, (e) => e.type === 'shape'));
-  const strokeInput = colorInput('Line colour', 'Line', (v) => patchSelected({ stroke: v }, (e) => e.type === 'shape' || e.type === 'line'));
-  const textColorInput = colorInput('Text colour', 'Text', (v) => patchSelected({ color: v }, (e) => e.type === 'text' || e.type === 'shape'));
+  const fillInput = colorInput(t('slides.fill', 'Fill colour'), t('slides.fill.short', 'Fill'), (v) => patchSelected({ fill: v }, (e) => e.type === 'shape'));
+  const strokeInput = colorInput(t('slides.stroke', 'Line colour'), t('slides.line', 'Line'), (v) => patchSelected({ stroke: v }, (e) => e.type === 'shape' || e.type === 'line'));
+  const textColorInput = colorInput(t('slides.textColor', 'Text colour'), t('slides.textColor.short', 'Text'), (v) => patchSelected({ color: v }, (e) => e.type === 'text' || e.type === 'shape'));
   const sizeSelect = document.createElement('select');
   sizeSelect.className = 'sl-select';
-  sizeSelect.title = 'Font size';
+  sizeSelect.title = t('slides.fontSize', 'Font size');
   for (const s of [12, 16, 20, 24, 28, 32, 36, 40, 48, 60, 72, 80, 96, 120]) sizeSelect.add(new Option(String(s), String(s)));
   sizeSelect.addEventListener('change', () =>
     patchSelected({ fontSize: Number(sizeSelect.value) }, (e) => e.type === 'text' || e.type === 'shape'),
   );
   const alignSelect = document.createElement('select');
   alignSelect.className = 'sl-select';
-  alignSelect.title = 'Alignment';
-  for (const [v, n] of [['left', 'Left'], ['center', 'Centre'], ['right', 'Right'], ['justify', 'Justify']]) alignSelect.add(new Option(n, v));
+  alignSelect.title = t('slides.align', 'Alignment');
+  for (const [v, n] of [
+    ['left', t('slides.align.left', 'Left')],
+    ['center', t('slides.align.center', 'Centre')],
+    ['right', t('slides.align.right', 'Right')],
+    ['justify', t('slides.align.justify', 'Justify')],
+  ]) alignSelect.add(new Option(n, v));
   alignSelect.addEventListener('change', () => patchSelected({ align: alignSelect.value }, (e) => e.type === 'text' || e.type === 'shape'));
-  const bgInput = colorInput('Slide background', 'Slide', (v) => {
+  const bgInput = colorInput(t('slides.background', 'Slide background'), t('slides.background.short', 'Slide'), (v) => {
     if (currentSlide) local({ type: 'setSlide', slide: currentSlide, slideProps: { background: v } });
   });
 
   // Character formats: of the selected text while editing, else of the whole
   // box. The buttons keep the focus (and so the selection) in the text.
   const formatButtons = FORMATS.map((f) => {
-    const [label, name] = { bold: ['B', 'Bold'], italic: ['I', 'Italic'], underline: ['U', 'Underline'], strikethrough: ['S', 'Strikethrough'] }[f];
+    const [label, name] = {
+      bold: ['B', t('slides.bold', 'Bold')],
+      italic: ['I', t('slides.italic', 'Italic')],
+      underline: ['U', t('slides.underline', 'Underline')],
+      strikethrough: ['S', t('slides.strikethrough', 'Strikethrough')],
+    }[f];
     const b = button(label, `sl-btn sl-fmt sl-fmt-${f}`, () => toggleFormat(f), name);
     b.addEventListener('pointerdown', (ev) => ev.preventDefault());
     b.addEventListener('mousedown', (ev) => ev.preventDefault());
     return b;
   });
   // Lists: of the lines the selection touches while editing, else of all.
-  const listButtons = ([['bullet', '•', 'Bulleted list'], ['number', '1.', 'Numbered list'], ['out', '⇤', 'Less indent'], ['in', '⇥', 'More indent']] as const).map(
+  const listButtons = ([['bullet', '•', t('slides.list.bullet', 'Bulleted list')], ['number', '1.', t('slides.list.number', 'Numbered list')], ['out', '⇤', t('slides.list.out', 'Less indent')], ['in', '⇥', t('slides.list.in', 'More indent')]] as const).map(
     ([to, label, name]) => {
       const b = button(label, `sl-btn sl-list-${to}`, () => changeList(to), name);
       b.addEventListener('pointerdown', (ev) => ev.preventDefault());
@@ -231,8 +256,8 @@ export function startSlidesEditor(root: HTMLElement): void {
       return { to, b };
     },
   );
-  const undoBtn = button('↶', 'sl-btn', () => undo(), 'Undo');
-  const redoBtn = button('↷', 'sl-btn', () => redo(), 'Redo');
+  const undoBtn = button('↶', 'sl-btn', () => undo(), t('slides.undo', 'Undo'));
+  const redoBtn = button('↷', 'sl-btn', () => redo(), t('slides.redo', 'Redo'));
   const historyGroup = el('div', 'sl-group');
   historyGroup.append(undoBtn, redoBtn);
 
@@ -242,19 +267,19 @@ export function startSlidesEditor(root: HTMLElement): void {
   imageInput.accept = 'image/*';
   imageInput.multiple = true;
   imageInput.hidden = true;
-  imageInput.setAttribute('aria-label', 'Image files');
+  imageInput.setAttribute('aria-label', t('slides.imageFiles', 'Image files'));
   imageInput.addEventListener('change', () => {
     void addImages(imageFiles(imageInput));
     imageInput.value = '';
   });
-  const imageBtn = button('Image', 'sl-btn', () => imageInput.click());
+  const imageBtn = button(t('slides.image', 'Image'), 'sl-btn', () => imageInput.click());
   insertGroup.append(layoutMenu, textBtn, shapeMenu, lineBtn, arrowBtn, imageBtn, imageInput);
   // What an image shows, for those who cannot see it; only with one selected.
   const altInput = document.createElement('input');
   altInput.className = 'sl-alt';
-  altInput.placeholder = 'Describe the image';
+  altInput.placeholder = t('slides.alt.placeholder', 'Describe the image');
   altInput.maxLength = 300;
-  altInput.setAttribute('aria-label', 'Image description');
+  altInput.setAttribute('aria-label', t('slides.alt', 'Image description'));
   // Selecting something else ends the typing, so remember what it was for.
   let altFor: { slide: string; element: string } | null = null;
   altInput.addEventListener('focus', () => (altFor = selected.length === 1 ? { slide: currentSlide, element: selected[0] } : null));
@@ -265,7 +290,24 @@ export function startSlidesEditor(root: HTMLElement): void {
   arrangeGroup.append(frontBtn, backBtn, deleteBtn);
   const styleGroup = el('div', 'sl-group');
   styleGroup.append(altInput, fillInput.wrap, strokeInput.wrap, textColorInput.wrap, ...formatButtons, ...listButtons.map((l) => l.b), sizeSelect, alignSelect, bgInput.wrap);
-  tools.append(historyGroup, insertGroup, arrangeGroup, styleGroup);
+  // The theme: what everything looks like that has no colour or font of its own.
+  const setTheme = (theme: Partial<Theme>): void => local({ type: 'setDeck', deck: { theme } });
+  const themeInputs = {
+    background: colorInput(t('slides.theme.background', 'Background of all slides'), t('slides.theme.background.short', 'Background'), (background) => setTheme({ background })),
+    textColor: colorInput(t('slides.theme.text', 'Text colour of all slides'), t('slides.theme.text.short', 'Text colour'), (textColor) => setTheme({ textColor })),
+    accent: colorInput(t('slides.theme.accent', 'Accent colour of shapes'), t('slides.theme.accent.short', 'Accent'), (accent) => setTheme({ accent })),
+  };
+  const fontSelect = document.createElement('select');
+  fontSelect.className = 'sl-select';
+  fontSelect.setAttribute('aria-label', t('slides.theme.font', 'Font of all slides'));
+  for (const f of FONTS) {
+    const o = new Option(f || t('slides.theme.font.default', 'Default font'), f);
+    o.style.fontFamily = f;
+    fontSelect.add(o);
+  }
+  fontSelect.addEventListener('change', () => setTheme({ font: fontSelect.value }));
+  const themeMenu = popup(t('slides.theme', 'Theme'), [themeInputs.background.wrap, themeInputs.textColor.wrap, themeInputs.accent.wrap, fontSelect]);
+  tools.append(historyGroup, insertGroup, arrangeGroup, styleGroup, themeMenu);
 
   // --- sending -------------------------------------------------------------------
 
@@ -281,7 +323,7 @@ export function startSlidesEditor(root: HTMLElement): void {
   const local = (op: Op): void => {
     if (!collab || readOnly) return;
     collab.applyLocal(op);
-    if (collab.hasPending()) connEl.textContent = 'Saving…';
+    if (collab.hasPending()) connEl.textContent = t('slides.saving', 'Saving…');
   };
 
   let presenceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -309,7 +351,7 @@ export function startSlidesEditor(root: HTMLElement): void {
     const d = deck();
     if (!d || readOnly) return;
     if (d.slides.length >= MAX_SLIDES) {
-      flash(`A presentation has at most ${MAX_SLIDES} slides.`);
+      flash(t('slides.maxSlides', 'A presentation has at most {{max}} slides.', { max: MAX_SLIDES }));
       return;
     }
     const id = newId();
@@ -333,7 +375,7 @@ export function startSlidesEditor(root: HTMLElement): void {
       deck: () => deck()!,
       start: how === 'start' ? first.id : currentSlide,
       speaker: how === 'speaker',
-      onBlocked: () => flash('The browser blocked the presenter view. Allow pop-ups for this site to use it.'),
+      onBlocked: () => flash(t('slides.blocked', 'The browser blocked the presenter view. Allow pop-ups for this site to use it.')),
       onEnd: (id) => {
         show = null;
         if (deck()?.slideById(id)) selectSlide(id);
@@ -357,7 +399,7 @@ export function startSlidesEditor(root: HTMLElement): void {
     const d = deck();
     if (!d || readOnly) return;
     if (d.slides.length <= 1) {
-      flash('A presentation keeps at least one slide.');
+      flash(t('slides.lastSlide', 'A presentation keeps at least one slide.'));
       return;
     }
     const i = d.slideIndex(id);
@@ -370,7 +412,7 @@ export function startSlidesEditor(root: HTMLElement): void {
     const s = slide();
     if (!s || readOnly) return;
     if (s.elements.length >= MAX_ELEMENTS) {
-      flash(`A slide has at most ${MAX_ELEMENTS} elements.`);
+      flash(t('slides.maxElements', 'A slide has at most {{max}} elements.', { max: MAX_ELEMENTS }));
       return;
     }
     local({ type: 'addElement', slide: s.id, element: e.id, index: s.elements.length, elementData: e });
@@ -408,15 +450,17 @@ export function startSlidesEditor(root: HTMLElement): void {
     const slideId = currentSlide; // the person may go on meanwhile
     const added: string[] = [];
     for (const file of files) {
-      flash(files.length > 1 ? `Adding image ${added.length + 1} of ${files.length}…` : 'Adding the image…');
+      flash(files.length > 1
+        ? t('slides.addingImages', 'Adding image {{n}} of {{total}}…', { n: added.length + 1, total: files.length })
+        : t('slides.addingImage', 'Adding the image…'));
       try {
         const image = await uploadImage(file);
         // Much may have happened meanwhile.
         const d = deck();
         const s = d?.slideById(slideId);
-        if (readOnly) throw new ImageError('The image was not added: you may only read this presentation now.');
-        if (!d || !s) throw new ImageError('The image was not added: its slide was deleted meanwhile.');
-        if (s.elements.length >= MAX_ELEMENTS) throw new ImageError(`A slide has at most ${MAX_ELEMENTS} elements.`);
+        if (readOnly) throw new ImageError(t('slides.image.readOnly', 'The image was not added: you may only read this presentation now.'));
+        if (!d || !s) throw new ImageError(t('slides.image.slideGone', 'The image was not added: its slide was deleted meanwhile.'));
+        if (s.elements.length >= MAX_ELEMENTS) throw new ImageError(t('slides.maxElements', 'A slide has at most {{max}} elements.', { max: MAX_ELEMENTS }));
         const { w, h } = fitted(image.width, image.height, d.width * 0.6, d.height * 0.6);
         const shift = added.length * 30;
         const mid = at ?? { x: d.width / 2, y: d.height / 2 };
@@ -591,7 +635,7 @@ export function startSlidesEditor(root: HTMLElement): void {
       author: me,
       commit: (changeset) => {
         if (tooLong(changeset)) {
-          flash('This text is too long.');
+          flash(t('slides.tooLong', 'This text is too long.'));
           editor?.sync();
           return;
         }
@@ -634,7 +678,7 @@ export function startSlidesEditor(root: HTMLElement): void {
     const place = change && new Shown(target, d.pool).replaced(change.start, change.start + change.del, change.ins);
     const cs = place && replaceChangeset(target, place.start, place.end, change.ins, me, d.pool);
     if (cs && tooLong(cs)) {
-      flash('This text is too long.');
+      flash(t('slides.tooLong', 'This text is too long.'));
       notes.value = notesText;
       return;
     }
@@ -694,7 +738,7 @@ export function startSlidesEditor(root: HTMLElement): void {
       const e = s.elements.find((x) => x.id === node.dataset.id);
       const inner = node.querySelector<HTMLElement>('.sl-text-inner');
       if (e?.role && inner && boxText(e.text) === '' && e.id !== editing) {
-        inner.dataset.placeholder = PLACEHOLDERS[e.role] ?? '';
+        inner.dataset.placeholder = placeholders()[e.role] ?? '';
         inner.classList.add('sl-placeholder');
       }
     }
@@ -753,7 +797,7 @@ export function startSlidesEditor(root: HTMLElement): void {
         }
         const rot = el('div', 'sl-handle sl-rot');
         rot.dataset.handle = 'rot';
-        rot.title = 'Rotate (Shift: 15° steps)';
+        rot.title = t('slides.rotate', 'Rotate (Shift: 15° steps)');
         box.appendChild(rot);
       }
       view.appendChild(box);
@@ -771,7 +815,7 @@ export function startSlidesEditor(root: HTMLElement): void {
         box.style.setProperty('--c', p.color || '#888');
         box.style.setProperty('--inv', String(1 / scale));
         const tag = el('span', 'sl-remote-name');
-        tag.textContent = (p.name || 'Anonymous') + (p.editing === id ? ' ✎' : '');
+        tag.textContent = (p.name || t('slides.anonymous', 'Anonymous')) + (p.editing === id ? ' ✎' : '');
         box.appendChild(tag);
         view.appendChild(box);
       }
@@ -847,7 +891,9 @@ export function startSlidesEditor(root: HTMLElement): void {
     const dy = p.y - drag.startY;
     if (!drag.moved && Math.hypot(dx, dy) * scale < 3) return;
     drag.moved = true;
-    for (const frame of framesFor(drag, dx, dy, p, ev.shiftKey)) {
+    const snap = snapFor(drag, dx, dy, ev);
+    drawGuides(snap);
+    for (const frame of framesFor(drag, dx + snap.dx, dy + snap.dy, p, ev.shiftKey)) {
       for (const node of canvasHolder.querySelectorAll<HTMLElement>(`[data-id="${CSS.escape(frame.id)}"], [data-for="${CSS.escape(frame.id)}"]`)) {
         placeElement(node, frame);
       }
@@ -865,7 +911,8 @@ export function startSlidesEditor(root: HTMLElement): void {
     const p = toSlide(ev);
     const s = slide();
     if (!s) return;
-    for (const f of framesFor(d, p.x - d.startX, p.y - d.startY, p, ev.shiftKey)) {
+    const snap = snapFor(d, p.x - d.startX, p.y - d.startY, ev);
+    for (const f of framesFor(d, p.x - d.startX + snap.dx, p.y - d.startY + snap.dy, p, ev.shiftKey)) {
       const before = d.start.find((e) => e.id === f.id)!;
       const props: ElementPatch = {};
       for (const k of ['x', 'y', 'w', 'h', 'rot'] as const) {
@@ -881,6 +928,35 @@ export function startSlidesEditor(root: HTMLElement): void {
     drag = null;
     renderCanvas();
   });
+
+  // snapFor finds what the dragged elements line up with: the middle and the
+  // edges of the slide and of the other elements. Alt switches it off.
+  function snapFor(d: Drag, dx: number, dy: number, ev: PointerEvent): Snap {
+    const s = slide();
+    const full = deck();
+    if (!s || !full || ev.altKey || d.kind === 'rot' || d.start.length === 0) return NO_SNAP;
+    const own = new Set(d.start.map((e) => e.id));
+    const others = [{ x: 0, y: 0, w: full.width, h: full.height }, ...s.elements.filter((e) => !own.has(e.id)).map((e) => bounds([e]))];
+    const reach = 6 / scale;
+    if (d.kind === 'move') return snapMove(bounds(d.start), dx, dy, others, reach);
+    // Sides that keep the proportions, or of a turned element, do not go
+    // where the pointer goes.
+    const e = d.start[0];
+    const h = d.handle ?? '';
+    if (e.rot || (h.length === 2 && ev.shiftKey !== (e.type === 'image'))) return NO_SNAP;
+    return snapEdges(e, h, dx, dy, others, reach);
+  }
+
+  function drawGuides(snap: Snap): void {
+    const view = canvasHolder.firstElementChild;
+    view?.querySelectorAll('.sl-guide').forEach((n) => n.remove());
+    for (const [axis, at] of [...snap.x.map((v) => ['x', v] as const), ...snap.y.map((v) => ['y', v] as const)]) {
+      const line = el('div', `sl-guide sl-guide-${axis}`);
+      line.style[axis === 'x' ? 'left' : 'top'] = `${at}px`;
+      line.style.setProperty('--inv', String(1 / scale));
+      view?.appendChild(line);
+    }
+  }
 
   // framesFor computes where the dragged elements are now.
   function framesFor(d: Drag, dx: number, dy: number, p: { x: number; y: number }, shift: boolean): SlideElement[] {
@@ -1066,15 +1142,15 @@ export function startSlidesEditor(root: HTMLElement): void {
           button('◌', 'sl-mini sl-hide', (ev) => {
             ev.stopPropagation();
             toggleHidden(s.id);
-          }, 'Hide slide when presenting'),
+          }, t('slides.hideSlide', 'Hide slide when presenting')),
           button('⧉', 'sl-mini', (ev) => {
             ev.stopPropagation();
             duplicateSlide(s.id);
-          }, 'Duplicate slide'),
+          }, t('slides.duplicateSlide', 'Duplicate slide')),
           button('✕', 'sl-mini', (ev) => {
             ev.stopPropagation();
             deleteSlide(s.id);
-          }, 'Delete slide'),
+          }, t('slides.deleteSlide', 'Delete slide')),
         );
         node.append(el('span', 'sl-thumb-num'), el('div', 'sl-thumb-frame'), el('div', 'sl-thumb-dots'), actions);
         entry = { key: '', node };
@@ -1094,7 +1170,7 @@ export function startSlidesEditor(root: HTMLElement): void {
       entry.node.classList.toggle('sl-current', s.id === currentSlide);
       entry.node.classList.toggle('sl-hidden', !!s.hidden);
       const hide = entry.node.querySelector<HTMLElement>('.sl-hide')!;
-      hide.title = s.hidden ? 'Show slide when presenting' : 'Hide slide when presenting';
+      hide.title = s.hidden ? t('slides.showSlide', 'Show slide when presenting') : t('slides.hideSlide', 'Hide slide when presenting');
       hide.setAttribute('aria-label', hide.title);
       hide.setAttribute('aria-pressed', String(!!s.hidden));
       const dots = entry.node.querySelector('.sl-thumb-dots')!;
@@ -1103,7 +1179,7 @@ export function startSlidesEditor(root: HTMLElement): void {
         if (p.slide !== s.id) continue;
         const dot = el('span', 'sl-dot');
         dot.style.background = p.color || '#888';
-        dot.title = p.name || 'Anonymous';
+        dot.title = p.name || t('slides.anonymous', 'Anonymous');
         dots.appendChild(dot);
       }
       nodes.push(entry.node);
@@ -1207,8 +1283,16 @@ export function startSlidesEditor(root: HTMLElement): void {
       sizeSelect.value = size;
       alignSelect.value = first.align || (first.type === 'shape' ? 'center' : 'left');
     }
+    if (d) {
+      setColor(themeInputs.background.input, d.theme.background || '#ffffff');
+      setColor(themeInputs.textColor.input, d.theme.textColor || '#1a2230');
+      setColor(themeInputs.accent.input, d.theme.accent || '#4a6cf7');
+      const font = d.theme.font ?? '';
+      if (![...fontSelect.options].some((o) => o.value === font)) fontSelect.add(new Option(font, font));
+      fontSelect.value = font;
+    }
     setColor(bgInput.input, slide()?.background || d?.theme.background || '#ffffff');
-    countEl.textContent = d ? `Slide ${d.slideIndex(currentSlide) + 1} of ${d.slides.length}` : '';
+    countEl.textContent = d ? t('slides.count', 'Slide {{n}} of {{total}}', { n: d.slideIndex(currentSlide) + 1, total: d.slides.length }) : '';
   }
 
   // While typing, the thumbnails follow a moment later: drawing them all for
@@ -1260,13 +1344,14 @@ export function startSlidesEditor(root: HTMLElement): void {
     notes.readOnly = readOnly;
     addSlideBtn.hidden = readOnly;
     tools.hidden = readOnly;
-    connEl.textContent = readOnly ? 'Read only' : 'Saved';
+    connEl.textContent = readOnly ? t('slides.readOnly', 'Read only') : t('slides.saved', 'Saved');
     if (!currentSlide || !deckObj.slideById(currentSlide)) currentSlide = deckObj.slides[0]?.id ?? '';
+    chat.start(data);
     renderAll();
     collab.onChange = (remote) => renderAll(!remote);
     if (carried && carried.ops.length > 0 && !readOnly) {
       const lost = collab.requeue(carried);
-      if (lost > 0) flash(`The presentation was replaced on the server; ${lost} of your last changes no longer fit.`);
+      if (lost > 0) flash(t('slides.replaced', 'The presentation was replaced on the server; {{lost}} of your last changes no longer fit.', { lost }));
     }
     sendPresence();
   }
@@ -1297,10 +1382,10 @@ export function startSlidesEditor(root: HTMLElement): void {
     // Who is still there, they say themselves once this client is back.
     others.clear();
     renderAll();
-    connEl.textContent = 'Reconnecting… your changes are kept.';
+    connEl.textContent = t('slides.reconnecting', 'Reconnecting… your changes are kept.');
   });
   socket.on('reconnect_failed', () => {
-    connEl.textContent = 'Offline.';
+    connEl.textContent = t('slides.offline', 'Offline.');
   });
   window.addEventListener('beforeunload', (e) => {
     if (collab?.hasPending()) {
@@ -1313,7 +1398,7 @@ export function startSlidesEditor(root: HTMLElement): void {
     if (!msg || typeof msg !== 'object') return;
     if (typeof msg.disconnect === 'string') {
       collab?.disconnected();
-      connEl.textContent = 'Disconnected by the server.';
+      connEl.textContent = t('slides.disconnected', 'Disconnected by the server.');
       return;
     }
     if (msg.type === 'SLIDES_VARS') {
@@ -1325,11 +1410,11 @@ export function startSlidesEditor(root: HTMLElement): void {
     switch (d.type) {
       case 'ACCEPT_SLIDES_OP':
         collab?.onAccept(d.newRev, d.cid);
-        if (collab && !collab.hasPending()) connEl.textContent = 'Saved';
+        if (collab && !collab.hasPending()) connEl.textContent = t('slides.saved', 'Saved');
         break;
       case 'REJECT_SLIDES_OP':
         collab?.onReject(d.cid);
-        flash('The server refused a change; it was undone.');
+        flash(t('slides.refused', 'The server refused a change; it was undone.'));
         break;
       case 'NEW_SLIDES_OP':
         try {
@@ -1340,10 +1425,17 @@ export function startSlidesEditor(root: HTMLElement): void {
         }
         break;
       case 'SLIDES_CAUGHT_UP':
-        connEl.textContent = 'Saved';
+        connEl.textContent = t('slides.saved', 'Saved');
         collab?.resume();
-        if (collab?.hasPending()) connEl.textContent = 'Saving…';
+        chat.catchUp();
+        if (collab?.hasPending()) connEl.textContent = t('slides.saving', 'Saving…');
         sendPresence();
+        break;
+      case 'CHAT_MESSAGE':
+        chat.receive([d.message], true);
+        break;
+      case 'CHAT_MESSAGES':
+        chat.receive(d.messages ?? [], false);
         break;
       case 'USER_NEWINFO':
         // Someone came (back): tell them where this client is.
@@ -1397,22 +1489,31 @@ function button(label: string, cls: string, onClick: (ev: MouseEvent) => void, t
 }
 
 function menu(label: string, items: Array<[string, string]>, onPick: (value: string) => void): HTMLElement {
-  const wrap = el('div', 'sl-menu');
-  const b = button(`${label} ▾`, 'sl-btn', () => {
-    list.hidden = !list.hidden;
-  });
-  b.setAttribute('aria-haspopup', 'menu');
-  const list = el('div', 'sl-menu-list');
-  list.setAttribute('role', 'menu');
-  list.hidden = true;
-  for (const [value, name] of items) {
+  const nodes = items.map(([value, name]) => {
     const item = button(name, 'sl-menu-item', () => {
-      list.hidden = true;
+      item.parentElement!.hidden = true;
       onPick(value);
     });
     item.setAttribute('role', 'menuitem');
-    list.appendChild(item);
-  }
+    return item;
+  });
+  const wrap = popup(label, nodes);
+  wrap.querySelector('button')!.setAttribute('aria-haspopup', 'menu');
+  wrap.querySelector('.sl-menu-list')!.setAttribute('role', 'menu');
+  return wrap;
+}
+
+// popup is a button that opens a small box below it.
+function popup(label: string, content: HTMLElement[]): HTMLElement {
+  const wrap = el('div', 'sl-menu');
+  const list = el('div', 'sl-menu-list');
+  list.hidden = true;
+  list.append(...content);
+  const b = button(`${label} ▾`, 'sl-btn', () => {
+    list.hidden = !list.hidden;
+    list.classList.remove('sl-menu-end');
+    if (!list.hidden) list.classList.toggle('sl-menu-end', list.getBoundingClientRect().right > window.innerWidth);
+  });
   document.addEventListener('pointerdown', (ev) => {
     if (!wrap.contains(ev.target as Node)) list.hidden = true;
   });
@@ -1442,12 +1543,14 @@ function setColor(input: HTMLInputElement, v: string): void {
 function wrongType(padId: string, type: string): HTMLElement {
   const box = el('div', 'sl-wrong');
   const h = document.createElement('h1');
-  h.textContent = 'This name is taken';
+  h.textContent = t('slides.taken', 'This name is taken');
   const p = document.createElement('p');
-  p.textContent = `"${padId}" is ${type === 'sheet' ? 'a spreadsheet' : 'a text pad'}, not a presentation.`;
+  p.textContent = type === 'sheet'
+    ? t('slides.taken.sheet', '"{{name}}" is a spreadsheet, not a presentation.', { name: padId })
+    : t('slides.taken.pad', '"{{name}}" is a text pad, not a presentation.', { name: padId });
   const a = document.createElement('a');
   a.href = `../${type === 'sheet' ? 's' : 'p'}/${encodeURIComponent(padId)}`;
-  a.textContent = 'Open it';
+  a.textContent = t('slides.taken.open', 'Open it');
   box.append(h, p, a);
   return box;
 }

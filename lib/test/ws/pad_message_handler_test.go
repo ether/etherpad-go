@@ -1419,7 +1419,8 @@ func testHandleMessageChatMessage(t *testing.T, ds testutils.TestDataStore) {
 	wg.Wait()
 
 	// Verify that a chat message was sent
-	assert.GreaterOrEqual(t, len(mockConn.Data), 1, "Expected chat message to be broadcast")
+	require.GreaterOrEqual(t, len(mockConn.Data), 1, "Expected chat message to be broadcast")
+	assert.Contains(t, string(mockConn.Data[0].Data), `"num":0`)
 }
 
 // testHandleMessageGetChatMessages tests HandleMessage with GET_CHAT_MESSAGES
@@ -1439,7 +1440,7 @@ func testHandleMessageGetChatMessages(t *testing.T, ds testutils.TestDataStore) 
 	// Initialize session
 	ds.PadMessageHandler.SessionStore.InitSessionForTest(sessionId)
 	ds.PadMessageHandler.SessionStore.AddHandleClientInformationForTest(sessionId, padId, "test-token")
-	ds.PadMessageHandler.SessionStore.SetAuthorForTest(sessionId, authorId)
+	// The author comes from the token; another one would be rejected.
 	ds.PadMessageHandler.SessionStore.SetPadIdForTest(sessionId, padId)
 	ds.PadMessageHandler.SessionStore.AddPadReadOnlyIdsForTest(sessionId, padId, "readonly-id", false)
 
@@ -1487,7 +1488,8 @@ func testHandleMessageGetChatMessages(t *testing.T, ds testutils.TestDataStore) 
 	wg.Wait()
 
 	// Verify that a response was sent
-	assert.GreaterOrEqual(t, len(mockConn.Data), 1, "Expected CHAT_MESSAGES response")
+	require.GreaterOrEqual(t, len(mockConn.Data), 1, "Expected CHAT_MESSAGES response")
+	assert.Contains(t, string(mockConn.Data[0].Data), `"num":0`, "each message has its number, also the first")
 }
 
 // testHandleMessageChangesetReq tests HandleMessage with CHANGESET_REQ
