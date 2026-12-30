@@ -439,5 +439,16 @@
 	"slides.chat.send": "Senden",
 	"slides.chat.close": "Chat schließen",
 	"slides.chat.empty": "Noch keine Nachrichten",
-	"slides.chat.loading": "Lädt…"
+	"slides.chat.loading": "Lädt…",
+	"slides.history": "Verlauf",
+	"slides.history.title": "Versionsverlauf",
+	"slides.history.restore": "Diese Version wiederherstellen",
+	"slides.history.close": "Schließen",
+	"slides.history.loading": "Lädt…",
+	"slides.history.failed": "Diese Version konnte nicht geladen werden: {{error}}",
+	"slides.history.restoreFailed": "Wiederherstellen fehlgeschlagen: {{error}}",
+	"slides.history.original": "Ursprüngliche Version",
+	"slides.history.current": "Aktuelle Version",
+	"slides.history.unavailable": "Der Verlauf konnte nicht geladen werden: {{error}}",
+	"slides.history.restored": "Wiederhergestellt: {{version}}. Der vorherige Stand bleibt im Verlauf."
 }

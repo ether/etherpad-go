@@ -39,6 +39,7 @@ import {
 import { SlideTextEditor } from './slideTextEditor';
 import { SLIDES_CSS } from './slidesTheme';
 import { ImageError, fitted, imageFiles, uploadImage } from './images';
+import { openHistory } from './historyPanel';
 import { startShow, type Show } from './present';
 import { t } from './strings';
 import { NO_SNAP, bounds, snapEdges, snapMove, type Snap } from './guides';
@@ -156,7 +157,11 @@ export function startSlidesEditor(root: HTMLElement): void {
     exportLink,
   );
   const chat = new SlidesChat((data) => socket.emit('message', { type: 'COLLABROOM', component: 'slides', data }), (id) => others.get(id)?.color);
-  showGroup.append(chat.button);
+  showGroup.append(chat.button, button(t('slides.history', 'History'), 'sl-btn sl-history-btn', () => {
+    if (!collab) return;
+    stopEditing();
+    openHistory(root, readOnly, (version) => flash(t('slides.history.restored', 'Restored: {{version}}. The history keeps what was there before.', { version })));
+  }));
   top.append(titleInput, showGroup, tools);
 
   const main = el('div', 'sl-main');

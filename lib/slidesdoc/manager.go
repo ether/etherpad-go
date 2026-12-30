@@ -364,3 +364,31 @@ func (m *Manager) savedAt(padId string, rev int) (int64, error) {
 	}
 	return (*ops)[0].Timestamp, nil
 }
+
+// Revision is one stored change.
+type Revision struct {
+	Rev       int    `json:"rev"`
+	Timestamp int64  `json:"timestamp"`
+	Author    string `json:"author,omitempty"`
+}
+
+// History lists the stored changes up to the head, oldest first. Revision 0
+// is what they start from.
+func (m *Manager) History(padId string) (revs []Revision, head int, err error) {
+	if _, head, err = m.State(padId); err != nil {
+		return nil, 0, err
+	}
+	rows, err := m.store.GetDocOpInfo(padId, 1, head)
+	if err != nil {
+		return nil, 0, storeErr(err)
+	}
+	revs = make([]Revision, 0, len(*rows))
+	for _, r := range *rows {
+		rev := Revision{Rev: r.Rev, Timestamp: r.Timestamp}
+		if r.AuthorId != nil {
+			rev.Author = *r.AuthorId
+		}
+		revs = append(revs, rev)
+	}
+	return revs, head, nil
+}

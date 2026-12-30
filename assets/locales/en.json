@@ -467,5 +467,16 @@
   "slides.chat.send": "Send",
   "slides.chat.close": "Close chat",
   "slides.chat.empty": "No messages yet",
-  "slides.chat.loading": "Loading…"
+  "slides.chat.loading": "Loading…",
+  "slides.history": "History",
+  "slides.history.title": "Version history",
+  "slides.history.restore": "Restore this version",
+  "slides.history.close": "Close",
+  "slides.history.loading": "Loading…",
+  "slides.history.failed": "This version could not be loaded: {{error}}",
+  "slides.history.restoreFailed": "Restoring failed: {{error}}",
+  "slides.history.original": "Original version",
+  "slides.history.current": "Current version",
+  "slides.history.unavailable": "The history could not be loaded: {{error}}",
+  "slides.history.restored": "Restored: {{version}}. The history keeps what was there before."
 }
