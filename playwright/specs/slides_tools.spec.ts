@@ -64,6 +64,43 @@ test('the chat reaches the others, and its keys do not reach the slide', async (
   await context.close();
 });
 
+test('a name reaches the chat, the others and the next visit', async ({ page, browser }) => {
+  const id = newId();
+  await open(page, id);
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  await open(other, id);
+  await page.locator('.sl-chat-btn').click();
+  await text(page).fill('Who am I?');
+  await text(page).press('Enter');
+  await other.locator('.sl-chat-btn').click();
+  await expect(lines(other)).toContainText('Anonymous');
+
+  await page.locator('.sl-canvas .sl-el[data-id="title"]').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Escape'); // selected, not edited
+  await page.locator('.sl-name-btn').click();
+  await page.locator('.sl-name').pressSequentially('Adax');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.sl-name-btn')).toContainText('Ada');
+  await expect(page.locator('.sl-name')).toBeHidden();
+  await expect(page.locator('.sl-canvas .sl-el[data-id="title"]')).toBeVisible();
+  await expect(lines(other)).toContainText('Ada'); // the message from before too
+
+  await page.locator('.sl-name-btn').click();
+  await page.locator('.sl-name').fill('Not this');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(page.locator('.sl-name-btn')).toContainText('Ada');
+
+  await page.locator('.sl-name-btn').click();
+  await page.locator('.sl-name').fill('');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.sl-name-btn')).toContainText('Your name');
+  await expect(lines(other)).toContainText('Anonymous');
+  await context.close();
+});
+
 test('who may only read has no chat', async ({ page }) => {
   await page.routeWebSocket(/.*/, (ws) => {
     const server = ws.connectToServer();

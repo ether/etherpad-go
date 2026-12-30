@@ -87,6 +87,12 @@ export class SlidesChat {
     this.draw();
   }
 
+  // named shows someone's messages under their new name.
+  named(userId: string, name: string): void {
+    this.log?.rename(userId, name);
+    this.draw();
+  }
+
   private ask(r: Range): void {
     this.send({ type: 'GET_CHAT_MESSAGES', ...r });
   }
