@@ -12,6 +12,172 @@ import type { AText } from '../types/AText';
 // attributed text ends with.
 export const boxText = (t: AText | undefined): string => (t ? t.text.slice(0, -1) : '');
 
+// A list line starts with a marker, a '*' of its own that says which list. It
+// is part of the text but not shown, so a place on screen and a place in the
+// text differ by the markers in front of it.
+export interface Line {
+  start: number;
+  end: number; // without the newline
+  marker: boolean;
+  list: string; // as in a pad: bullet1, number2, indent1; '' for none
+}
+
+// Shown maps between the text and what is on screen.
+export class Shown {
+  readonly text: string;
+  readonly lines: Line[] = [];
+  private readonly markers: number[] = [];
+
+  constructor(t: AText | undefined, pool: AttributePool) {
+    const text = boxText(t);
+    const lists = new Map<number, string>();
+    let pos = 0;
+    for (const op of deserializeOps(t?.attribs ?? '')) {
+      const m = AttributeMap.fromString(op.attribs, pool);
+      if (m.get('lmkr')) {
+        for (let i = pos; i < pos + op.chars && i < text.length; i++) {
+          if (text[i] !== '*') continue;
+          this.markers.push(i);
+          lists.set(i, m.get('list') ?? '');
+        }
+      }
+      pos += op.chars;
+    }
+    let out = '';
+    let from = 0;
+    for (const i of this.markers) {
+      out += text.slice(from, i);
+      from = i + 1;
+    }
+    this.text = out + text.slice(from);
+    let start = 0;
+    for (const line of text.split('\n')) {
+      this.lines.push({ start, end: start + line.length, marker: lists.has(start), list: lists.get(start) ?? '' });
+      start += line.length + 1;
+    }
+  }
+
+  // toText is the place in the text of one on screen, behind any marker.
+  toText(at: number): number {
+    for (const i of this.markers) {
+      if (i > at) break;
+      at++;
+    }
+    return at;
+  }
+
+  toScreen(at: number): number {
+    return at - this.markers.filter((i) => i < at).length;
+  }
+
+  lineAt(at: number): Line {
+    return this.lines.find((l) => at <= l.end) ?? this.lines[this.lines.length - 1];
+  }
+
+  // linesOf are the lines a range touches; not the one it ends in front of.
+  linesOf(start: number, end: number): Line[] {
+    return this.lines.filter((l) => l.end >= start && (start === end ? l.start <= end : l.start + (l.marker ? 1 : 0) < end || l.start <= start));
+  }
+
+  // replaced is what goes when `ins` takes the place of a stretch on screen.
+  // Whole lines go with their own marker and leave that of the next line;
+  // when lines are joined, the marker between them goes.
+  replaced(start: number, end: number, ins: string): { start: number; end: number } {
+    const from = this.toText(start);
+    if (start === end) return { start: from, end: from };
+    const to = this.toText(end);
+    const first = this.lineAt(from);
+    const last = this.lineAt(to);
+    const whole = (ins === '' || ins.endsWith('\n')) && first !== last
+      && from === first.start + (first.marker ? 1 : 0) && to === last.start + (last.marker ? 1 : 0);
+    return whole ? { start: first.start, end: last.start } : { start: from, end: to };
+  }
+}
+
+export const MAX_LEVEL = 8;
+export type ListKind = 'bullet' | 'number' | 'indent';
+
+export const listOf = (list: string): { kind: ListKind; level: number } | null => {
+  const m = /^([a-z]+)([0-9]+)$/.exec(list);
+  if (!m) return null;
+  const kind = m[1] === 'number' || m[1] === 'indent' ? m[1] : 'bullet';
+  return { kind, level: Math.max(1, Number(m[2])) };
+};
+
+// labels are what stands in front of the lines: a bullet, the number, or
+// nothing. A level counts on until a line of a lower level, or another kind.
+export function labels(lists: string[]): string[] {
+  let count: number[] = [];
+  return lists.map((list) => {
+    const l = listOf(list);
+    if (!l) {
+      count = [];
+      return '';
+    }
+    count.length = Math.min(count.length, l.level);
+    if (l.kind !== 'number') {
+      count.length = Math.min(count.length, l.level - 1);
+      return l.kind === 'bullet' ? '•' : '';
+    }
+    count[l.level - 1] = (count[l.level - 1] ?? 0) + 1;
+    return `${count[l.level - 1]}.`;
+  });
+}
+
+// plainText is a text for places without formatting.
+export function plainText(t: AText | undefined, pool: AttributePool): string {
+  const shown = new Shown(t, pool);
+  const text = boxText(t);
+  const marks = labels(shown.lines.map((l) => l.list));
+  return shown.lines
+    .map((l, i) => '  '.repeat(Math.max(0, (listOf(l.list)?.level ?? 1) - 1)) + (marks[i] ? `${marks[i]} ` : '') + text.slice(l.start + (l.marker ? 1 : 0), l.end))
+    .join('\n');
+}
+
+const markerAttribs = (list: string, author: string): Array<[string, string]> => [
+  ...(author ? [['author', author] as [string, string]] : []),
+  ['insertorder', 'first'], ['lmkr', '1'], ['list', list],
+];
+
+// listChangeset gives the lines a range touches another list each ('' for
+// none); null when nothing changes.
+export function listChangeset(
+  t: AText, start: number, end: number, next: (list: string) => string, author: string, pool: AttributePool,
+): string | null {
+  const b = new Builder(t.text.length);
+  let pos = 0;
+  let changed = false;
+  for (const l of new Shown(t, pool).linesOf(start, end)) {
+    const list = next(l.list);
+    if (list === l.list) continue;
+    changed = true;
+    b.keepText(t.text.slice(pos, l.start));
+    pos = l.start;
+    if (list === '') {
+      b.remove(1, 0);
+      pos++;
+    } else if (l.marker) {
+      b.keep(1, 0, [['list', list]], pool);
+      pos++;
+    } else b.insert('*', markerAttribs(list, author), pool);
+  }
+  return changed ? b.toString() : null;
+}
+
+// breakChangeset puts a line break in place of a range. In a list the new
+// line is another item.
+export function breakChangeset(t: AText, start: number, end: number, author: string, pool: AttributePool): string {
+  const { list } = new Shown(t, pool).lineAt(start);
+  const gone = t.text.slice(start, end);
+  const lines = gone.lastIndexOf('\n') + 1;
+  const b = new Builder(t.text.length).keepText(t.text.slice(0, start));
+  if (lines > 0) b.remove(lines, gone.split('\n').length - 1);
+  if (gone.length > lines) b.remove(gone.length - lines, 0);
+  b.insert('\n', author ? [['author', author]] : '', pool);
+  if (list) b.insert('*', markerAttribs(list, author), pool);
+  return b.toString();
+}
+
 // diffSplice finds the one stretch where two texts differ.
 export function diffSplice(before: string, after: string): { start: number; del: number; ins: string } | null {
   if (before === after) return null;
@@ -61,7 +227,9 @@ function formatsAt(t: AText, index: number, pool: AttributePool): Set<Format> {
 // formatsForInsert is how text typed at a position looks: like the character
 // before it on its line, else like the one after it.
 export function formatsForInsert(t: AText, at: number, pool: AttributePool): Set<Format> {
-  if (at > 0 && t.text[at - 1] !== '\n') return formatsAt(t, at - 1, pool);
+  if (at > 0 && t.text[at - 1] !== '\n' && !new Shown(t, pool).lines.some((l) => l.marker && l.start === at - 1)) {
+    return formatsAt(t, at - 1, pool);
+  }
   if (at < t.text.length && t.text[at] !== '\n') return formatsAt(t, at, pool);
   return new Set();
 }
@@ -76,8 +244,9 @@ export function formatsOfRange(t: AText, start: number, end: number, pool: Attri
     const to = Math.min(pos + op.chars, end);
     pos += op.chars;
     if (from >= to || t.text.slice(from, to).replace(/\n/g, '') === '') continue;
-    any = true;
     const m = AttributeMap.fromString(op.attribs, pool);
+    if (m.get('lmkr')) continue;
+    any = true;
     for (const f of FORMATS) if (m.get(f) !== 'true') all.delete(f);
   }
   return any ? all : new Set();
@@ -95,10 +264,21 @@ export function replaceChangeset(
 
 // formatChangeset sets or clears a format on a range.
 export function formatChangeset(t: AText, start: number, end: number, format: Format, on: boolean, pool: AttributePool): string {
-  return new Builder(t.text.length)
-    .keepText(t.text.slice(0, start))
-    .keepText(t.text.slice(start, end), [[format, on ? 'true' : '']], pool)
-    .toString();
+  const b = new Builder(t.text.length).keepText(t.text.slice(0, start));
+  let pos = start;
+  const set = (to: number): void => {
+    if (to > pos) b.keepText(t.text.slice(pos, to), [[format, on ? 'true' : '']], pool);
+    pos = Math.max(pos, to);
+  };
+  // The markers of lists are not letters.
+  for (const l of new Shown(t, pool).linesOf(start, end)) {
+    if (!l.marker || l.start < start || l.start >= end) continue;
+    set(l.start);
+    b.keepText('*');
+    pos++;
+  }
+  set(end);
+  return b.toString();
 }
 
 // cleanOps drops other people's authorship from the ops of an
@@ -168,7 +348,7 @@ export function runs(t: AText | undefined, pool: AttributePool): Run[][] {
     const parts = chunk.split('\n');
     parts.forEach((part, i) => {
       if (i > 0) lines.push([]);
-      const text = lmkr && part === '*' ? '' : part;
+      const text = lmkr ? part.replace(/\*/g, '') : part;
       if (text) lines[lines.length - 1].push({ text, ...fmt });
     });
   }
@@ -180,9 +360,18 @@ export function runs(t: AText | undefined, pool: AttributePool): Run[][] {
 // renderText fills el with the lines of a text.
 export function renderText(el: HTMLElement, t: AText | undefined, pool: AttributePool): void {
   el.textContent = '';
-  for (const line of runs(t, pool)) {
+  const lists = new Shown(t, pool).lines.map((l) => l.list);
+  const marks = labels(lists);
+  runs(t, pool).forEach((line, i) => {
     const div = document.createElement('div');
     div.className = 'sl-line';
+    const list = listOf(lists[i] ?? '');
+    if (list) {
+      // Drawn by the style sheet: not part of what a browser edits.
+      div.classList.add('sl-li');
+      div.dataset.mark = marks[i];
+      div.style.setProperty('--level', String(Math.min(list.level, MAX_LEVEL)));
+    }
     if (line.length === 0) div.appendChild(document.createElement('br'));
     for (const r of line) {
       const node = document.createElement('span');
@@ -194,5 +383,5 @@ export function renderText(el: HTMLElement, t: AText | undefined, pool: Attribut
       div.appendChild(node);
     }
     el.appendChild(div);
-  }
+  });
 }

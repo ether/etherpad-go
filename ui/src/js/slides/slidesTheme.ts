@@ -87,6 +87,8 @@ body { margin: 0; overflow: hidden; font: 14px system-ui, -apple-system, "Segoe 
 .sl-el-svg { position: absolute; inset: 0; }
 .sl-text { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 0.2em 0.3em; box-sizing: border-box; line-height: 1.2; overflow: hidden; }
 .sl-text-inner { white-space: pre-wrap; overflow-wrap: break-word; outline: none; min-height: 1.2em; }
+.sl-li { padding-left: calc(var(--level, 1) * 1.3em); }
+.sl-li::before { content: attr(data-mark); display: inline-block; width: 1.3em; margin-left: -1.3em; text-align: left; white-space: nowrap; }
 .sl-editing { cursor: text; }
 .sl-slide-main .sl-placeholder { position: relative; }
 .sl-slide-main .sl-placeholder::after {
