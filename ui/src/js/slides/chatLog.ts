@@ -65,6 +65,10 @@ export class ChatLog {
     return { fresh, again };
   }
 
+  rename(userId: string, userName: string): void {
+    for (const m of this.byNum.values()) if (m.userId === userId) m.userName = userName;
+  }
+
   lines(): ChatLine[] {
     return [...this.byNum.values(), ...this.system].sort((a, b) => (a.time ?? 0) - (b.time ?? 0) || (a.num ?? Infinity) - (b.num ?? Infinity) || 0);
   }

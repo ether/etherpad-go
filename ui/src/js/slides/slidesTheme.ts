@@ -121,6 +121,8 @@ body { margin: 0; overflow: hidden; font: 14px system-ui, -apple-system, "Segoe 
 .sl-chat[hidden] { display: none; }
 .sl-chat ep-chat-panel { flex: 1; min-width: 0; height: 100%; }
 .sl-unread { font-weight: 700; color: var(--sl-accent); }
+.sl-name { margin: 4px 8px; padding: 6px 8px; font: inherit; color: inherit; background: var(--sl-bg); border: 1px solid var(--sl-border); border-radius: 6px; }
+.sl-name-btn { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sl-menu-list .sl-color { padding: 4px 8px; }
 .sl-menu-list .sl-select { margin: 4px 8px; }
 .sl-history { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: var(--sl-bg); color: var(--sl-text); outline: none; }

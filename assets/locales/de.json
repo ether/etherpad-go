@@ -434,6 +434,7 @@
 	"slides.theme.font": "Schrift aller Folien",
 	"slides.theme.font.default": "Standardschrift",
 	"slides.theme": "Design",
+	"slides.name": "Dein Name",
 	"slides.chat": "Chat",
 	"slides.chat.placeholder": "Nachricht schreiben",
 	"slides.chat.send": "Senden",
