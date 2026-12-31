@@ -8,14 +8,14 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/Masterminds/squirrel v1.5.4
 	github.com/a-h/templ v0.3.1118
-	github.com/brianvoe/gofakeit/v7 v7.20.5
+	github.com/brianvoe/gofakeit/v7 v7.20.6
 	github.com/evanw/esbuild v0.28.2
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/gofiber/contrib/v3/websocket v1.3.4
 	github.com/gofiber/fiber/v3 v3.8.0
-	github.com/gofiber/utils/v2 v2.6.7
+	github.com/gofiber/utils/v2 v2.7.0
 	github.com/gofrs/flock v0.13.2
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
@@ -36,7 +36,7 @@ require (
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/valyala/fasthttp v1.85.0
 	github.com/xuri/excelize/v2 v2.11.1
-	github.com/zitadel/oidc/v3 v3.56.0
+	github.com/zitadel/oidc/v3 v3.57.1
 	go.uber.org/zap v1.28.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.62.0
