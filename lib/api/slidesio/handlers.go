@@ -18,6 +18,9 @@ func Init(store *lib.InitStore) {
 		store.C.Get(path+"/assets/:hash", withDeck(store, a, false, func(c fiber.Ctx, padId string) error { return getAsset(store, padId, c) }))
 		store.C.Get(path+"/folder", withDeck(store, a, false, func(c fiber.Ctx, padId string) error { return getFolder(store, padId, c) }))
 		store.C.Post(path+"/folder", pushFolder(store, a))
+		store.C.Get(path+"/history", withDeck(store, a, false, func(c fiber.Ctx, padId string) error { return getHistory(store, padId, c) }))
+		store.C.Get(path+"/history/:rev", withDeck(store, a, false, func(c fiber.Ctx, padId string) error { return getRevision(store, padId, c) }))
+		store.C.Post(path+"/history/:rev/restore", restoreRevision(store, a))
 	}
 }
 

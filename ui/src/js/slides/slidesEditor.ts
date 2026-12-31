@@ -45,6 +45,7 @@ import {
 import { SlideTextEditor, nextList } from './slideTextEditor';
 import { SLIDES_CSS } from './slidesTheme';
 import { ImageError, fitted, imageFiles, uploadImage } from './images';
+import { openHistory, type History } from './historyPanel';
 import { startShow, type Show } from './present';
 import { t } from './strings';
 import { NO_SNAP, bounds, snapEdges, snapMove, type Snap } from './guides';
@@ -130,6 +131,7 @@ export function startSlidesEditor(root: HTMLElement): void {
   let editing: string | null = null; // element whose text is being edited
   let editor: SlideTextEditor | null = null;
   const others = new Map<string, Presence>();
+  let history: History | null = null; // while it is open
   let clipboard: SlideElement[] = [];
 
   // --- layout ------------------------------------------------------------------
@@ -163,7 +165,11 @@ export function startSlidesEditor(root: HTMLElement): void {
     exportLink,
   );
   const chat = new SlidesChat((data) => socket.emit('message', { type: 'COLLABROOM', component: 'slides', data }), (id) => others.get(id)?.color);
-  showGroup.append(chat.button);
+  showGroup.append(chat.button, button(t('slides.history', 'History'), 'sl-btn sl-history-btn', () => {
+    if (!collab) return;
+    stopEditing();
+    history = openHistory(root, readOnly, (version) => flash(t('slides.history.restored', 'Restored: {{version}}. The history keeps what was there before.', { version })), () => { history = null; });
+  }));
   // What the others see in the chat, the history and on the slide. It is the
   // name in the text pads too.
   const nameInput = document.createElement('input');
@@ -1403,7 +1409,11 @@ export function startSlidesEditor(root: HTMLElement): void {
     if (!currentSlide || !deckObj.slideById(currentSlide)) currentSlide = deckObj.slides[0]?.id ?? '';
     chat.start(data);
     renderAll();
-    collab.onChange = (remote) => renderAll(!remote);
+    history?.changed(); // the presentation was replaced
+    collab.onChange = (remote) => {
+      history?.changed();
+      renderAll(!remote);
+    };
     if (carried && carried.ops.length > 0 && !readOnly) {
       const lost = collab.requeue(carried);
       if (lost > 0) flash(t('slides.replaced', 'The presentation was replaced on the server; {{lost}} of your last changes no longer fit.', { lost }));
